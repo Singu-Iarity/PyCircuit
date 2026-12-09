@@ -62,6 +62,9 @@ print("Program compiled successfully, beginning computation...")
 start = time.perf_counter()
 try:
     times, values = run_sim(components, settings)
+except ValueError as error:
+    print(f"Error: {error}")
+    exit()
 except numpy.linalg.LinAlgError:
     print("Error: the circuit can't be solved. Check that every part of the circuit connects")
     print("back to ground, that no node is fed only by current sources, and that no loop is")

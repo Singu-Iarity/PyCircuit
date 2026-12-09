@@ -24,6 +24,7 @@ The first character of a stripped line determines its type:
 | `*` | Comment. The whole line is ignored. | `* this is a note` |
 | `#` | Block header. Starts a new section. | `#circuit` |
 | `@` | Setting (`@name: value`). Only valid in `#sim` and `#expect`. | `@time_step: 10us` |
+| `$` | Variable (`$name = value`). Valid anywhere, even before the first block (section 6a). | `$R = 1k` |
 | a letter | Component line. Only valid in `#circuit` and `#subcircuit`. | `R1, in, 1, 10` |
 
 Comments go on their own line only. There are no comments at the end of a line.
@@ -39,7 +40,7 @@ Comments go on their own line only. There are no comments at the end of a line.
 
 - Block headers have **no colon**: `#circuit`, not `#circuit:`.
 - Each block runs until the next block header or the end of the file. There is no end marker.
-- Any non-comment line before the first block header is an error.
+- Any non-comment line before the first block header is an error, except `$` variable lines.
 - The usual order is `#subcircuit` blocks (if any), then `#circuit`, `#sim` and `#expect`. A subcircuit may also be defined after the `#circuit` block that uses it.
 
 ## 4. `#circuit`: components
@@ -160,6 +161,50 @@ Parsing order: if the whole value is a plain number (including e-notation like `
 
 Watch out for `1f`: it means 1 femto, **not** 1 farad. Write farads as `1F` or `1`.
 
+## 6a. Variables and expressions
+
+A `$` line defines a variable: `$name = value`, or just `$name value`. A name starts with a letter or `_`, followed by letters, digits or `_`. Variables are **used** with the `$` too: `R1, a, b, $R`.
+
+There are two kinds, and the program tells them apart by what's on the right side:
+
+| Kind | Right side | Worked out | Example |
+|---|---|---|---|
+| **Constant** | A number or math on constants | Once, while loading | `$R = 1k`, `$C = 1/(2*pi*$R*$fc)` |
+| **Signal** | Starts with `voltage` or `current` (an output form, section 7), or uses another signal | Again at every time step | `$V = voltage, out`, `$P = {$V * $I}` |
+
+**Rules**
+
+- **Define before you use.** The file is read top to bottom, so a variable must be defined on a line above where it is used. Variables are global: one set for the whole file, including subcircuits.
+- **Redefining** a name replaces it from that line down.
+- **Math outside a `$` line goes in braces**, wherever a value goes: `R2, b, 0, {2*$R}`, `@sim_time: {20/$fc}`, `V1, in, 0, SIN(0 1 {2*$f})`. A bare `2*$R` is an error. On a `$` line the braces are optional: `$C = 1/(2*pi*$R*$fc)`.
+- **Inside expressions:** `+ - * / ^` (`^` is a power), brackets, numbers with SI prefixes and units (`{2*4.7k}`), and `pi`, `e`, `sqrt`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `abs`, `min`, `max`.
+- **Constants work anywhere a value goes:** component values, source specs, settings, `@value`, `@at` and so on.
+- **Signals** can only be used where a changing value makes sense:
+  - **Component values** (section 6b): `Rtop, in, out, {100 + 1k * $Vo}`.
+  - **`@output`, `@y_axis`, `@x_axis` and `@check`**, written as just the name: `@output: $P`, `@check: $P`, `@output: frequency, $P`. The label is the name (`$P`), with no unit, because the program can't know what unit V × A should have. Use `@ylabel` to add one.
+  - Anywhere else (`@time_step`, `@value`, inside `SIN(...)`) is an error.
+- `$name = frequency, ...` isn't supported yet. Use `@output: frequency, ...` instead.
+
+**How signals are worked out:** each time step, after the circuit is solved, the signals are worked out in the order they were defined, so a signal can use any signal above it. Before the first step they get their values at t = 0.
+
+## 6b. Components with signal values
+
+A component's value can follow a signal, which allows things like voltage-controlled resistors and feedback circuits:
+
+```
+$Vo = voltage, out
+#circuit
+V1, in, 0, DC 10
+Rtop, in, out, {100 + 1k * $Vo}
+Rbot, out, 0, 1k
+C1, out, 0, 1u
+```
+
+- **Which components:** R, C and L values, and DC `V` / `I` sources (`V2, a, 0, {2 * $Vin}` or `DC {2 * $Vin}`). Not inside `SIN(...)` or `SWEEP(...)`.
+- **One step behind:** at each time step, the value is worked out from the **previous** step's signals. With a capacitor or inductor smoothing things out (as above), this has no visible effect. In a circuit made only of resistors, strong feedback can make the result bounce from step to step before it settles. For example, the circuit above without `C1` goes 0.98 → 4.80 → 1.69 → 3.58 V … before settling at 2.659751 V.
+- **Changing C and L are handled correctly:** capacitors track their charge (q = C·v) and inductors their flux (φ = L·i), so a changing value moves charge the way a real one would.
+- **Must stay above 0:** if an R, C or L value works out to 0 or less (or to `nan`), the run stops with a message such as `at 1 us, R2's value became -500, but it has to stay above 0`. An expression that can't be worked out (like dividing by zero) stops the run the same way.
+
 ## 7. `#sim`: settings
 
 Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 1)`).
@@ -183,6 +228,7 @@ Plot settings are in section 7a.
 | `voltage, <node_a>, <node_b>` | `V(node_a) - V(node_b)` |
 | `current, <component>` | Current through a component (direction in section 4) |
 | `frequency, <form>` | Frequency in Hz of any form above, e.g. `frequency, voltage, out` or `frequency, current, L1` (section 7b) |
+| `$<name>` | A signal variable, e.g. `$P` (section 6a) |
 
 - The node or component an `@output` names must exist in the circuit. `gnd` works as a node name here too.
 - With `output_type: value`, the program reports the result at the **final** time step.
@@ -313,6 +359,8 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - An unknown `@color`
 - A bad `#subcircuit` header (no name, no ports, defined twice, or ground used as a port), or an `X` line inside a subcircuit
 - An unknown setting in `#expect`
+- A bad `$` line, a variable used before it is defined, or an expression that can't be read or worked out
+- A signal variable used somewhere other than a component value, `@output`, `@y_axis`, `@x_axis` or `@check`, or inside `SIN(...)` / `SWEEP(...)`
 
 **Checked once the whole input is in:**
 
@@ -329,6 +377,7 @@ All of these stop the program with a message instead of a crash. Errors about a 
 **Found while solving:**
 
 - A circuit that can't be solved (a "singular matrix"), usually because part of it has no path to ground, a node is fed only by current sources, or a loop is made only of voltage sources
+- A component value from a signal that goes to 0 or below, or a signal or component expression that can't be worked out (section 6b)
 
 Unknown `@` settings are stored and ignored, not reported.
 
@@ -472,6 +521,45 @@ C2, ring, 0, 1u
 ```
 
 Check: a filter changes a sine's size and timing but not its frequency, so `out` stays at 1 kHz. The RLC circuit rings at f0 = 1/(2π√(LC)) ≈ 5.033 kHz, nudged down by its resistance to f0·√(1 − 1/(4Q²)) ≈ 5.030 kHz, with Q = √(L/C)/R ≈ 15.8.
+
+### Variables (`tests/variables_test.pycir`)
+
+An RC low-pass filter designed from its cutoff frequency, so changing `$fc` re-tunes the capacitor, the time step and the run length together:
+
+```
+$R = 1k
+$fc 1.5kHz
+$C = 1/(2*pi*$R*$fc)
+$dt = {1/($fc*200)}
+#circuit
+V1, in, 0, SIN(0 1 $fc)
+R1, in, out, $R
+C1, out, 0, $C
+R2, out, 0, {100*$R}
+#sim
+@time_step: $dt
+@sim_time: {20/$fc}
+```
+
+### Signals (`tests/signal_variables_test.pycir`)
+
+```
+$V = voltage, in
+$I = current, R1
+$P = {$V * $I}
+#circuit
+V1, in, 0, SIN(0 10 1k)
+R1, in, 0, 100
+#sim
+@output: $P
+@output: frequency, $P
+```
+
+Check: the power V²/R peaks at 10²/100 = 1 W, and its frequency is 2 kHz, double the sine's, because both halves of each cycle give a peak.
+
+### Voltage-controlled resistor (`tests/controlled_resistor_test.pycir`)
+
+The circuit from section 6b. It settles where V = 10 · 1k / (1k + 100 + 1k·V), which gives 1000V² + 1100V − 10000 = 0, so V = 2.659751 V.
 
 ### SWEEP with combined and X-Y graphs
 

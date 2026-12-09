@@ -2,6 +2,7 @@ from components import resistor, capacitor, inductor, voltage_source, current_so
 from output import format_value
 import numpy
 from frequency import frequency_series
+from variables import run_expression
 
 def build_index(components):
     result = {}
@@ -63,6 +64,30 @@ def initial_state(components, node_index, N, dt, sim_time):
                     comp["i_prev"] = comp["phi_prev"] / comp["value"]
                 else:
                     comp["v_prev"] = v
+    return x
+
+def compute_signals(signals, components, x, node_index, t):
+    signal_now = {}
+    for name in signals:
+        if "form" in signals[name]:
+            signal_now[name] = get_output(signals[name]["form"], components, x, node_index)
+        else:
+            try:
+                signal_now[name] = run_expression(signals[name]["code"], signal_now)
+            except Exception as error:
+                raise ValueError(f"at {format_value(t, 's')}, ${name} (line {signals[name]['line'] + 1}) couldn't be worked out ({error})")
+    return signal_now
+
+def update_values(components, signal_now, t):
+    for comp in components:
+        if "expr" in comp:
+            try:
+                value = run_expression(comp["expr"], signal_now)
+            except Exception as error:
+                raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s value (line {comp['line'] + 1}) couldn't be worked out ({error})")
+            if comp["type"] in ["R", "C", "L"] and not value > 0:
+                raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s value became {value:g}, but it has to stay above 0")
+            comp["value"] = value
 
 def solve(A, b):
     return [float(v) for v in numpy.linalg.solve(A, b)]
@@ -86,9 +111,16 @@ def run_sim(components, settings):
             components[i]["phi_prev"] = 0.0
             components[i]["i_prev"] = 0.0
             components[i]["v_prev"] = 0.0
-    initial_state(components, node_index, N, dt, settings["sim_time"])
+    signals = settings["signals"]
+    signal_now = {}
+    for name in signals:
+        signal_now[name] = 0.0
+    update_values(components, signal_now, 0)
+    x = initial_state(components, node_index, N, dt, settings["sim_time"])
+    signal_now = compute_signals(signals, components, x, node_index, 0)
     for step in range(1, steps + 1):
         t = step * dt
+        update_values(components, signal_now, t)
         A, b = build_matrix(components, node_index, N, dt, t, settings["sim_time"])
         x = solve(A, b)
         for i in range(len(components)):
@@ -104,12 +136,16 @@ def run_sim(components, settings):
                 components[i]["phi_prev"] = components[i]["phi_prev"] + dt / 2 * (v_now + components[i]["v_prev"])
                 components[i]["i_prev"] = components[i]["phi_prev"] / components[i]["value"]
                 components[i]["v_prev"] = v_now
+        signal_now = compute_signals(signals, components, x, node_index, t)
         times.append(t)
         for i in range(len(settings["outputs"])):
             output = settings["outputs"][i]
             if output[0] == "frequency":
                 output = output[1:]
-            values[i].append(get_output(output, components, x, node_index))
+            if output[0].startswith("$"):
+                values[i].append(signal_now[output[0][1:]])
+            else:
+                values[i].append(get_output(output, components, x, node_index))
     for i in range(len(settings["outputs"])):
         if settings["outputs"][i][0] == "frequency":
             values[i] = frequency_series(times, values[i])

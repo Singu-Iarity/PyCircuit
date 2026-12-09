@@ -1,0 +1,20 @@
+* Voltage-controlled resistor with negative feedback
+* Rtop's resistance grows with the output voltage, so if V(out) rises, Rtop pushes it back down.
+* It settles where V = 10 * 1k / (1k + 100 + 1k*V), i.e. 1000 V^2 + 1100 V - 10000 = 0,
+* so V = (-1100 + sqrt(1100^2 + 4e7)) / 2000 = 2.659751 V
+$Vo = voltage, out
+#circuit
+V1, in, 0, DC 10
+Rtop, in, out, {100 + 1k * $Vo}
+Rbot, out, 0, 1k
+C1, out, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 20ms
+@output_type: value
+@output: voltage, out
+@output: current, Rtop
+#expect
+@check: voltage, out
+@value: 2.659751
+@tolerance: 0.01%

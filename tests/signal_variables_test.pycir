@@ -1,0 +1,30 @@
+* Signal variables: power from a voltage and a current, worked out at every time step
+* A 1 kHz sine (10 V peak) into 100 ohm. The power in R1 is V^2/R, which peaks at
+* 10^2/100 = 1 W when the sine peaks (t = 0.25 ms), and the source supplies the same power.
+$R = 100
+$V = voltage, in
+$I = current, R1
+$P = {$V * $I}
+$Is = current, V1
+$Psrc = {$V * $Is}
+#circuit
+V1, in, 0, SIN(0 10 1k)
+R1, in, 0, $R
+#sim
+@time_step: 1us
+@sim_time: 2ms
+@output_type: value
+@output: $P
+@output: frequency, $P
+#expect
+@check: $P
+@at: 0.25ms
+@value: 1
+@tolerance: 0.01%
+@check: frequency, $P
+@value: 2kHz
+@tolerance: 0.1%
+@check: $Psrc
+@at: 0.25ms
+@value: 1
+@tolerance: 0.01%

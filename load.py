@@ -1,5 +1,6 @@
 from ai_generated.units import parse_value
 from matplotlib.colors import is_color_like
+from variables import define, substitute, compile_expression
 
 def read_range(text, i):
     parts = [parse_value(v.strip()) for v in text.split(",")]
@@ -42,6 +43,13 @@ def expand(instance, subcircuits):
         new_components.append(copy)
     return new_components
 
+def read_expression(text, i):
+    if text.upper().startswith("DC "):
+        text = text[3:].strip()
+    if text.startswith("{") and text.endswith("}"):
+        text = text[1:-1]
+    return compile_expression(text, i)
+
 def parse_component(line, i):
     values = [v.strip() for v in line.split(",")]
     if len(values) != 4:
@@ -53,6 +61,13 @@ def parse_component(line, i):
         nodes[nodes.index("gnd")] = "0"
     if component_type not in ["R", "C", "L", "V", "I"]:
         raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V or I, or X for a subcircuit)")
+    if "$" in values[3]:
+        if "(" in values[3] and not values[3].startswith("{"):
+            raise ValueError(f"Line {i + 1}: signal variables can't go inside SIN(...) or SWEEP(...)")
+        comp = {"name": name, "type": component_type, "nodes": nodes, "value": 0.0, "expr": read_expression(values[3], i), "line": i}
+        if component_type in ["V", "I"]:
+            comp["source"] = "DC"
+        return comp
     if component_type in ["V", "I"]:
         spec = values[3]
         if "(" in spec:
@@ -86,11 +101,15 @@ def parse_component(line, i):
         comp = {"name": name, "type": component_type, "nodes": nodes, "value": value}
     return comp
 
-def check_form(output, nodes, names, text):
+def check_form(output, nodes, names, signals, text):
+    if output[0].startswith("$"):
+        if len(output) != 1 or output[0][1:] not in signals:
+            raise ValueError(f"'{text}': {output[0]} isn't a signal variable (one defined like '$V = voltage, out')")
+        return
     if output[0] == "frequency":
         if len(output) < 2:
             raise ValueError(f"'{text}' should be 'frequency, voltage, node' or 'frequency, current, component'")
-        check_form(output[1:], nodes, names, text)
+        check_form(output[1:], nodes, names, signals, text)
         return
     if output[0] == "voltage":
         if len(output) not in [2, 3]:
@@ -133,8 +152,13 @@ def validate(components, settings):
     if "0" not in nodes:
         raise ValueError("nothing is connected to ground (node 0 or gnd)")
 
+    signals = settings["signals"]
+    for name in signals:
+        if "form" in signals[name]:
+            form = signals[name]["form"]
+            check_form(form, nodes, names, signals, f"${name} = " + ", ".join(form))
     for output in settings["outputs"]:
-        check_form(output, nodes, names, ", ".join(output))
+        check_form(output, nodes, names, signals, ", ".join(output))
 
 def new_check(form, i):
     return {"form": form, "at": None, "tolerance": 0.01, "relative": True, "line": i}
@@ -185,6 +209,11 @@ def validate_checks(expect, settings):
         if warning is not None:
             check["warning"] = warning
 
+def signal_allowed(line, current_block):
+    if line.startswith("@"):
+        return line.split(":")[0].strip() in ["@output", "@y_axis", "@x_axis", "@check"]
+    return current_block in ["circuit", "subcircuit"] and not line.startswith("#")
+
 def parse_lines(lines: list, final=True):
     expect = None
     components = []
@@ -195,10 +224,18 @@ def parse_lines(lines: list, final=True):
     subcircuits = {}
     instances = []
     current_sub = None
+    variables = {}
+    settings["signals"] = {}
     for i in range(len(lines)):
         line = lines[i].strip()
         if line == "" or line.startswith("*"):
             continue
+        if line.startswith("$"):
+            define(line, variables, settings["signals"], i)
+            continue
+        line = substitute(line, variables, settings["signals"], i)
+        if "$" in line and not signal_allowed(line, current_block):
+            raise ValueError(f"Line {i + 1}: signal variables change during the simulation, so they can only be used in component values, @output, @y_axis, @x_axis and @check")
         if line.startswith("#"):
             header = line[1:].split(" ", 1)     # "#subcircuit LOWPASS, in, out" -> ["subcircuit", "LOWPASS, in, out"]
             current_block = header[0].lower()

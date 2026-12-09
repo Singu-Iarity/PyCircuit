@@ -16,6 +16,8 @@ if __name__ == "__main__":
         print(n, "->", format_value(n, "V"))
 
 def describe(output, value, sim_time):
+    if output[0].startswith("$"):
+        return f"The value of {output[0]} after {format_value(sim_time, "s")} is {value:.6g}"
     if output[0] == "frequency":
         return f"The frequency of {label(output[1:]).split(' [')[0]} after {format_value(sim_time, "s")} is {format_value(value, "Hz")} ({value:.6g} Hz)"
     if output[0] == "voltage":
@@ -33,6 +35,8 @@ def print_summary(settings, times, values):
         print(describe(settings["outputs"][i], values[i][-1], times[-1]))
 
 def label(output):
+    if output[0].startswith("$"):
+        return output[0]
     if output[0] == "frequency":
         return f"f({label(output[1:]).split(' [')[0]}) [Hz]"
     if output[0] == "voltage":
