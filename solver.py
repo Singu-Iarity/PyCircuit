@@ -34,13 +34,13 @@ def build_matrix(components, node_index, N, dt, t, sim_time):
         if components[i]["type"] == "R":
             resistor.stamp(A, b, components[i], node_index)
         elif components[i]["type"] == "V":
-            voltage_source.stamp(A, b, components[i], node_index, t, sim_time)
+            voltage_source.stamp(A, b, components[i], node_index, t, dt, sim_time)
         elif components[i]["type"] == "C":
             capacitor.stamp(A, b, components[i], node_index, dt)
         elif components[i]["type"] == "L":
             inductor.stamp(A, b, components[i], node_index, dt)
         elif components[i]["type"] == "I":
-            current_source.stamp(A, b, components[i], node_index, t, sim_time)
+            current_source.stamp(A, b, components[i], node_index, t, dt, sim_time)
     return A, b
 
 def initial_state(components, signals, controls, node_index, N, dt, sim_time):
@@ -64,6 +64,8 @@ def initial_state(components, signals, controls, node_index, N, dt, sim_time):
                     comp["i_prev"] = comp["phi_prev"] / comp["value"]
                 else:
                     comp["v_prev"] = v
+            elif "f_now" in comp:
+                comp["f_prev"] = comp["f_now"]
     return x
 
 def compute_signals(signals, components, x, node_index, t, dt=None):
@@ -88,6 +90,12 @@ def update_values(components, signal_now, t):
             if comp["type"] in ["R", "C", "L"] and not value > 0:
                 raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s value became {value:g}, but it has to stay above 0")
             comp["value"] = value
+        if "arg_exprs" in comp:
+            for k in comp["arg_exprs"]:
+                try:
+                    comp["args"][k] = run_expression(comp["arg_exprs"][k], signal_now)
+                except Exception as error:
+                    raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s source (line {comp['line'] + 1}) couldn't be worked out ({error})")
 
 def solve(A, b):
     return [float(v) for v in numpy.linalg.solve(A, b)]
@@ -169,6 +177,9 @@ def update_states(components, x, node_index, dt):
             comp["phi_prev"] = comp["phi_prev"] + dt / 2 * (v_now + comp["v_prev"])
             comp["i_prev"] = comp["phi_prev"] / comp["value"]
             comp["v_prev"] = v_now
+        elif "angle_now" in comp:
+            comp["angle_prev"] = comp["angle_now"]
+            comp["f_prev"] = comp["f_now"]
 
 def advance(components, signals, controls, node_index, N, x_prev, dt, t, sim_time, depth=0):
     # one step from t - dt to t; if it fails, try it as two half steps instead
@@ -217,6 +228,9 @@ def run_sim(components, settings):
             components[i]["phi_prev"] = 0.0
             components[i]["i_prev"] = 0.0
             components[i]["v_prev"] = 0.0
+        elif components[i]["type"] in ["V", "I"]:
+            components[i]["angle_prev"] = 0.0
+            components[i]["f_prev"] = 0.0
     signals = settings["signals"]
     signal_now = {}
     for name in signals:
@@ -224,7 +238,7 @@ def run_sim(components, settings):
     update_values(components, signal_now, 0)
     controls = None
     for comp in components:
-        if "expr" in comp:
+        if "expr" in comp or "arg_exprs" in comp:
             controls = find_controls(signals, components, node_index)
     limit = settings.get("max_value", 1e9)
     try:

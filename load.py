@@ -43,6 +43,23 @@ def expand(instance, subcircuits):
         new_components.append(copy)
     return new_components
 
+def split_args(inside):
+    parts = [""]
+    depth = 0
+    for char in inside:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        if char.isspace() and depth == 0:
+            if parts[-1] != "":
+                parts.append("")
+        else:
+            parts[-1] += char
+    if parts[-1] == "":
+        parts.pop()
+    return parts
+
 def read_expression(text, i):
     if text.upper().startswith("DC "):
         text = text[3:].strip()
@@ -61,9 +78,7 @@ def parse_component(line, i):
         nodes[nodes.index("gnd")] = "0"
     if component_type not in ["R", "C", "L", "V", "I"]:
         raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V or I, or X for a subcircuit)")
-    if "$" in values[3]:
-        if "(" in values[3] and not values[3].startswith("{"):
-            raise ValueError(f"Line {i + 1}: signal variables can't go inside SIN(...) or SWEEP(...)")
+    if "$" in values[3] and not ("(" in values[3] and not values[3].startswith("{")):
         comp = {"name": name, "type": component_type, "nodes": nodes, "value": 0.0, "expr": read_expression(values[3], i), "line": i}
         if component_type in ["V", "I"]:
             comp["source"] = "DC"
@@ -75,7 +90,14 @@ def parse_component(line, i):
                 raise ValueError(f"Line {i + 1}: '{line}' is missing a closing ')'")
             source = spec[:spec.index("(")].strip().upper()
             inside = spec[spec.index("(") + 1:-1]
-            args = [parse_value(a) for a in inside.split()]
+            args = []
+            arg_exprs = {}
+            for part in split_args(inside):
+                if "$" in part:
+                    arg_exprs[len(args)] = read_expression(part, i)     # worked out again every step
+                    args.append(0.0)
+                else:
+                    args.append(parse_value(part))
             if source == "SIN" and len(args) not in [3, 4]:
                 raise ValueError(f"Line {i + 1}: SIN needs (offset amplitude freq [phase])")
             if source == "SWEEP" and len(args) != 4:
@@ -84,7 +106,9 @@ def parse_component(line, i):
                 raise ValueError(f"Line {i + 1}: unknown source type '{source}'")
             if len(args) == 3 and source == "SIN":
                 args.append(0)
-            comp = {"name": name, "type": component_type, "nodes": nodes, "source": source, "args": args}
+            comp = {"name": name, "type": component_type, "nodes": nodes, "source": source, "args": args, "line": i}
+            if len(arg_exprs) > 0:
+                comp["arg_exprs"] = arg_exprs
         else:
             parts = spec.split()
             if len(parts) == 1:
@@ -236,6 +260,8 @@ def parse_lines(lines: list, final=True):
         line = substitute(line, variables, settings["signals"], i)
         if "$" in line and not signal_allowed(line, current_block):
             raise ValueError(f"Line {i + 1}: signal variables change during the simulation, so they can only be used in component values, @output, @y_axis, @x_axis and @check")
+        if line.startswith("@") and ":" not in line:
+            raise ValueError(f"Line {i + 1}: settings are written '@name: value', with a colon")    
         if line.startswith("#"):
             header = line[1:].split(" ", 1)     # "#subcircuit LOWPASS, in, out" -> ["subcircuit", "LOWPASS, in, out"]
             current_block = header[0].lower()

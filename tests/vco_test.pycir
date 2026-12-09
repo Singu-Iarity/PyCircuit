@@ -1,0 +1,31 @@
+* Voltage-controlled oscillator: a sine whose frequency follows a signal
+* Vc charges like an RC circuit (tau = 1 ms), so the frequency glides from 1 kHz to 2 kHz:
+*   f(t) = 1k + 1k * (1 - e^(-t/tau))
+* The angle is the running total of the frequency, so the exact output is
+*   sin(2*pi * (1k*t + 1k*(t - tau*(1 - e^(-t/tau)))))
+$Vc = voltage, c
+#circuit
+V1, a, 0, DC 1
+R1, a, c, 1k
+C1, c, 0, 1u
+Vosc, out, 0, SIN(0 1 {1k + 1k * $Vc})
+Rload, out, 0, 1k
+#sim
+@time_step: 1us
+@sim_time: 5ms
+@output_type: value
+@output: voltage, out
+@output: voltage, c
+#expect
+@check: voltage, out
+@at: 1.1ms
+@value: -0.205070
+@tolerance: 1u
+@check: voltage, out
+@at: 3.05ms
+@value: 0.799152
+@tolerance: 1u
+@check: voltage, out
+@at: 4.6ms
+@value: 0.968664
+@tolerance: 1u
