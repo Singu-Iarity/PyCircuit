@@ -272,10 +272,10 @@ Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 
 | Setting | Required? | Value | Example |
 |---|---|---|---|
 | `@time_step` | yes | Time value (section 6), or `auto` to let the program choose (section 7c) | `@time_step: 10us` |
-| `@sim_time` | yes | Time value, at least as long as `time_step` (which must be greater than 0) | `@sim_time: 20ms` |
+| `@sim_time` | yes | Time value, at least as long as `time_step` (which must be greater than 0), or `auto` to run until the circuit settles (section 7d) | `@sim_time: 20ms` |
 | `@output_type` | yes | `value`, `plot`, or `both` | `@output_type: value` |
 | `@accuracy` | no | Only with `@time_step: auto`: the error each step may add, as a fraction of that value's size (section 7c). Default `1e-6` | `@accuracy: 1e-4` |
-| `@max_step` | no | Only with `@time_step: auto`: the longest step allowed. Default `@sim_time / 100` | `@max_step: 10us` |
+| `@max_step` | no | Only with `@time_step: auto`: the longest step allowed. Default `@sim_time / 100` (with `@sim_time: auto`, see section 7d) | `@max_step: 10us` |
 | `@max_value` | no | The runaway limit (section 6b): the run stops early if any voltage, current or signal grows past this. Default `1e9` | `@max_value: 1k` |
 | `@output` (or `@y_axis`) | yes, can repeat | What to measure (below). `@y_axis` is another name for `@output` and works exactly the same; it can read better next to `@x_axis` on an X-Y graph. | `@output: current, R1` |
 | `@plot_file` **(planned)** | no | Path of the `.png` to save. Default: `<input name>.png` | `@plot_file: rc.png` |
@@ -371,13 +371,39 @@ With `@time_step: auto`, the program chooses each step's length as it goes: shor
 
 **How it decides:** after solving each step, it also *guesses* the new values by extending a parabola through the last three points. The solver and the parabola are wrong in opposite directions by known amounts, so how far apart they land shows how wrong the step is (`error_ratio` in `solver.py`). If the error is more than `@accuracy` times the biggest size that value has reached, the step is thrown away and tried again shorter. Nothing is saved until a step is accepted, so a rejected step leaves no trace. After a good step, the next one can be up to twice as long.
 
-- **It starts tiny** (a billionth of `@sim_time`) and grows quickly, so a circuit that moves much faster than you'd expect at t = 0 is still followed correctly. With a fixed step, a time constant much shorter than `@time_step` gives a wrong start.
+- **It starts tiny** (a billionth of `@sim_time`; with `@sim_time: auto`, of one cycle, or of 1 ms if nothing repeats) and grows quickly, so a circuit that moves much faster than you'd expect at t = 0 is still followed correctly. With a fixed step, a time constant much shorter than `@time_step` gives a wrong start.
 - **It lands exactly on every `@at` time** in `#expect`, and on `@sim_time`, so checks are exact.
 - **`@accuracy`** is per step, so the error over a whole run is bigger, especially for something that rings for many cycles. Measured against exact answers, the default `1e-6` stayed within 0.1% overall. `1e-4` is about 4× faster but was 2% off on a ringing RLC by the end. Smaller is more accurate and slower.
 - **Small wiggles on top of a big value** get accuracy relative to the big value. If the detail matters, lower `@accuracy`.
 - **`@max_step`** sets the longest step. Lower it for a smoother plot of something slow; raise it for a long, quiet run.
 - **If Newton fails** on a step, the step is tried again a quarter as long. If steps would have to shrink below a millionth of a billionth of `@sim_time`, the run stops early (section 6b), keeping the results so far.
 - The results file and plots use the real (uneven) times, and frequency outputs work the same way.
+
+## 7d. Automatic run length (`@sim_time: auto`)
+
+With `@sim_time: auto`, the run carries on until every voltage and current has stopped changing, then stops by itself.
+
+```
+@time_step: auto      a fixed step works too, but auto is much faster for this
+@sim_time: auto
+```
+
+**How it decides** (`settled` in `solver.py`):
+
+- **DC circuits** (no SIN sources): it watches windows of time that each run from `t0` to `1.5 * t0`, so they get longer as the run goes on. In each window it notes the highest and lowest each value reached. A window is *quiet* if every value moved by less than `1e-4` (`SETTLE`) of the biggest size it has reached. **Two quiet windows in a row** and the run stops. Because the windows grow, a slow drift still shows up over a long window even when each step barely changes anything.
+- **Circuits driven by SIN sources** never stop moving, so it looks at each value **once per cycle**, at the same point in the cycle, and applies the same window rule to those samples. The run always stops on a whole cycle. With several SINs, a "cycle" is the time until they all line up again: 1 kHz and 1.5 kHz line up every 2 ms.
+- **It carries on until the latest `@at`**, if that is later than when the circuit settled.
+- **It gives up after 200,000 steps** (`MAX_SETTLE_STEPS`): the run stops early, keeping the results so far, with a message to set `@sim_time` yourself. This is what happens with a circuit that oscillates by itself.
+- **With `@time_step: auto`**, steps are at most a 20th of a cycle for SIN circuits (so each cycle is drawn smoothly), or at most a tenth of the time so far for DC circuits. `@max_step` overrides either.
+
+**It can't be used with** (an error, asking you to set `@sim_time` yourself):
+
+- A `SWEEP` source, which by design never settles
+- `$t`, in a signal or a component value
+- Signals inside a `SIN(...)` (its frequency could change while it runs)
+- SIN frequencies that don't line up again within 100 cycles of the slowest one (like 1 kHz and 1.0001 kHz)
+
+**Known limitation:** a circuit that would oscillate but is perfectly balanced at the start can look settled. A ring oscillator made of identical inverters starts with every node at exactly half the supply and nothing to tip it, so the simulation sits there (a real one starts from noise). Give it a small push, such as a slightly different capacitor, or set `@sim_time` yourself.
 
 ## 8. `#expect`: test results (optional)
 
@@ -461,6 +487,7 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - An `@output` or `@check` with the wrong form, or one that names a node or component that doesn't exist
 - An `X` line that names an unknown subcircuit, or connects the wrong number of nodes
 - A check with no `@value`, a negative `@tolerance`, or an `@at` outside `@time_step`...`@sim_time`
+- `@sim_time: auto` with a SWEEP, `$t`, signals inside a SIN, or SIN frequencies that don't line up within 100 cycles (section 7d)
 
 **Found while solving:**
 
@@ -468,6 +495,7 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - A component value from a signal that goes to 0 or below, or a signal or component expression that can't be worked out (section 6b). Newton first tries smaller corrections and split steps; only if those fail does the run stop early, keeping the results so far
 - Feedback that can't be solved at t = 0 (an error, since there are no results yet)
 - A value growing past `@max_value`, or becoming `nan` or infinite (the run stops early, section 6b)
+- With `@sim_time: auto`, a circuit that hasn't settled after 200,000 steps (the run stops early, section 7d)
 
 Unknown `@` settings are stored and ignored, not reported.
 
@@ -666,6 +694,10 @@ Each checks a few circuits against exact answers worked out by hand or by bisect
 ### Automatic steps (`tests/auto_step_test.pycir`)
 
 A 1 ns RC charge inside a 2 ms run, plus the ringing RLC, both with `@time_step: auto` and checked against their exact formulas. With a fixed step, the 1 ns start couldn't even be checked: `@at: 2ns` is shorter than any sensible fixed step.
+
+### Automatic run length (`tests/settle_test.pycir`)
+
+A 1 kHz sine into an RC and a 10 V step into another RC, with `@sim_time: auto`. The run must stop on a whole cycle (so `V(in)` is exactly 0) with both outputs at their settled values.
 
 ### SWEEP with combined and X-Y graphs
 
