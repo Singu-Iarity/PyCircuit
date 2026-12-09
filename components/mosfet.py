@@ -1,4 +1,4 @@
-from components._shared import voltage
+from components._shared import voltage, add_currents
 
 TYPE = "M"
 NONLINEAR = True
@@ -58,3 +58,9 @@ def leak(A, a, b):
 def current(comp, x, node_index, dt):
     vd, vg, vs = [voltage(node, x, node_index) for node in comp["nodes"]]
     return curve(comp, vg, vd, vs)[0]
+
+def kcl(F, comp, x, node_index, dt):
+    vd, vg, vs = [voltage(node, x, node_index) for node in comp["nodes"]]
+    i = curve(comp, vg, vd, vs)[0] + GMIN * (vd - vs)
+    leak = GMIN * (vg - vs)
+    add_currents(F, comp, node_index, [i, leak, -i - leak])

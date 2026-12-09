@@ -1,4 +1,4 @@
-from components._shared import across
+from components._shared import across, add_currents
 
 TYPE = "R"
 NONLINEAR = False
@@ -19,3 +19,7 @@ def stamp(A, b, comp, node_index, x, t, dt, sim_time):
 
 def current(comp, x, node_index, dt):
     return across(comp, x, node_index) / comp["value"]
+
+def kcl(F, comp, x, node_index, dt):
+    i = current(comp, x, node_index, dt)
+    add_currents(F, comp, node_index, [i, -i])

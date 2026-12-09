@@ -1,4 +1,4 @@
-from components._shared import across
+from components._shared import across, add_currents
 
 TYPE = "C"
 NONLINEAR = False
@@ -24,3 +24,7 @@ def current(comp, x, node_index, dt):
     if dt is None:
         return comp["i_prev"]
     return 2 * (comp["value"] * across(comp, x, node_index) - comp["q_prev"]) / dt - comp["i_prev"]
+
+def kcl(F, comp, x, node_index, dt):
+    i = current(comp, x, node_index, dt)
+    add_currents(F, comp, node_index, [i, -i])

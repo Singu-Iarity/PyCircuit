@@ -126,7 +126,10 @@ def residual(components, signals, node_index, N, x, dt, t, sim_time):
     signal_now = compute_signals(signals, components, x, node_index, t, dt)
     update_values(components, signal_now, t)
     A, b = build_matrix(components, node_index, N, dt, t, sim_time, x)
-    return A, A @ x - numpy.array(b), signal_now
+    F = numpy.zeros(N)
+    for comp in components:
+        BY_TYPE[comp["type"]].kcl(F, comp, x, node_index, dt)
+    return A, F, signal_now
 
 def newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, sim_time):
     x = numpy.array(x_guess, dtype=float)

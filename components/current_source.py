@@ -1,4 +1,5 @@
 from components.voltage_source import source_value
+from components._shared import add_currents
 
 TYPE = "I"
 NONLINEAR = False
@@ -15,3 +16,7 @@ def stamp(A, b, comp, node_index, x, t, dt, sim_time):
 
 def current(comp, x, node_index, dt):
     return comp["i_now"]
+
+def kcl(F, comp, x, node_index, dt):
+    i = current(comp, x, node_index, dt)
+    add_currents(F, comp, node_index, [i, -i])
