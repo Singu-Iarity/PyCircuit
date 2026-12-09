@@ -126,7 +126,7 @@ def find_controls(signals, components, node_index):
             comp = next(c for c in components if c["name"] == form[1])
             if comp["type"] == "V":
                 controls.append(comp["index"])
-            nodes = comp["nodes"] if comp["type"] in ["R", "C", "L", "D"] else []
+            nodes = comp["nodes"] if comp["type"] in ["R", "C", "L", "D", "M"] else []
         for node in nodes:
             if node != "0":
                 controls.append(node_index[node])
