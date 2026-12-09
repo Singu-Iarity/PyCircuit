@@ -5,7 +5,7 @@ from output import format_value
 import numpy
 import math
 from fractions import Fraction
-from frequency import frequency_series
+from measurements import BY_NAME as MEASUREMENTS
 from variables import run_expression
 
 def build_index(components):
@@ -280,8 +280,8 @@ def settled(watch, t, x):
 def record(settings, values, components, x, node_index, signal_now):
     for i in range(len(settings["outputs"])):
         output = settings["outputs"][i]
-        if output[0] == "frequency":
-            output = output[1:]
+        if output[0] in MEASUREMENTS:
+            output = output[1:]         # record the signal itself; the measurement is worked out at the end
         if output[0].startswith("$"):
             values[i].append(signal_now[output[0][1:]])
         else:
@@ -446,8 +446,9 @@ def run_sim(components, settings):
     else:
         run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit)
     for i in range(len(settings["outputs"])):
-        if settings["outputs"][i][0] == "frequency":
-            values[i] = frequency_series(times, values[i])
+        kind = settings["outputs"][i][0]
+        if kind in MEASUREMENTS:
+            values[i] = MEASUREMENTS[kind].series(times, values[i])
     return times, values
 #    results = []
 #    for i in range(len(settings["outputs"])):

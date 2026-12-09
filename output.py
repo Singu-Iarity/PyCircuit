@@ -1,6 +1,7 @@
 import os
 import matplotlib.pyplot as plt
 from ai_generated.results_file import write_results
+from measurements import BY_NAME as MEASUREMENTS
 
 def format_value(number, unit):
     prefixes = [("T", 1e12), ("G", 1e9), ("M", 1e6), ("k", 1e3), ("", 1), ("m", 1e-3), ("u", 1e-6), ("n", 1e-9), ("p", 1e-12), ("f", 1e-15)]
@@ -18,8 +19,9 @@ if __name__ == "__main__":
 def describe(output, value, sim_time):
     if output[0].startswith("$"):
         return f"The value of {output[0]} after {format_value(sim_time, "s")} is {value:.6g}"
-    if output[0] == "frequency":
-        return f"The frequency of {label(output[1:]).split(' [')[0]} after {format_value(sim_time, "s")} is {format_value(value, "Hz")} ({value:.6g} Hz)"
+    if output[0] in MEASUREMENTS:
+        unit = MEASUREMENTS[output[0]].UNIT
+        return f"The {output[0]} of {label(output[1:]).split(' [')[0]} after {format_value(sim_time, "s")} is {format_value(value, unit)} ({value:.6g} {unit})"
     if output[0] == "voltage":
         if len(output) != 3:
             return f"The voltage at node '{output[1]}' after {format_value(sim_time, "s")} is {format_value(value, "V")} ({value:.3g} V)"
@@ -37,8 +39,9 @@ def print_summary(settings, times, values):
 def label(output):
     if output[0].startswith("$"):
         return output[0]
-    if output[0] == "frequency":
-        return f"f({label(output[1:]).split(' [')[0]}) [Hz]"
+    if output[0] in MEASUREMENTS:
+        kind = MEASUREMENTS[output[0]]
+        return f"{kind.SYMBOL}({label(output[1:]).split(' [')[0]}) [{kind.UNIT}]"
     if output[0] == "voltage":
         if len(output) != 3:
             return f"V({output[1]}) [V]"

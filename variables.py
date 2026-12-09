@@ -1,6 +1,7 @@
 import math
 import re
 from ai_generated.units import parse_value
+from measurements import BY_NAME as MEASUREMENTS
 
 # Names an expression is allowed to use, besides numbers and variables.
 FUNCTIONS = {"pi": math.pi, "e": math.e, "sqrt": math.sqrt, "exp": math.exp,
@@ -59,12 +60,11 @@ def define(line, variables, signals, i):
     signals.pop(name, None)
 
     kind = text.split(",")[0].strip().lower()
+    if kind in MEASUREMENTS:
+        raise ValueError(f"Line {i + 1}: {kind} can't be a variable yet; use '@output: {kind}, ...' instead")
     if kind in ["voltage", "current"]:
         signals[name] = {"form": [v.strip() for v in text.split(",")], "line": i}
         return
-    if kind == "frequency":
-        raise ValueError(f"Line {i + 1}: frequency can't be a variable yet; use '@output: frequency, ...' instead")
-
     text = replace_variables(text, variables, signals, i)
     if text.startswith("{") and text.endswith("}"):
         text = text[1:-1]

@@ -1,3 +1,6 @@
+NAME = "frequency"
+SYMBOL = "f"
+UNIT = "Hz"
 HYSTERESIS = 0.02       # 2% of the signal's full swing (max - min)
 
 def rising_crossings(times, signal):
@@ -23,7 +26,7 @@ def rising_crossings(times, signal):
             armed = False
     return crossings
 
-def frequency_series(times, signal):
+def series(times, signal):
     crossings = rising_crossings(times, signal)
     result = []
     c = 0

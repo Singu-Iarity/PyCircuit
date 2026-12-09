@@ -2,6 +2,7 @@ from ai_generated.units import parse_value
 from matplotlib.colors import is_color_like
 from variables import define, substitute
 from components import BY_TYPE
+from measurements import BY_NAME as MEASUREMENTS
 from parsing import split_fields
 
 def read_range(text, i):
@@ -77,9 +78,9 @@ def check_form(output, nodes, names, signals, text):
         if len(output) != 1 or output[0][1:] not in signals:
             raise ValueError(f"'{text}': {output[0]} isn't a signal variable (one defined like '$V = voltage, out')")
         return
-    if output[0] == "frequency":
-        if len(output) < 2:
-            raise ValueError(f"'{text}' should be 'frequency, voltage, node' or 'frequency, current, component'")
+    if output[0] in MEASUREMENTS:
+        if len(output) < 2 or output[1] in MEASUREMENTS:
+            raise ValueError(f"'{text}' should be '{output[0]}, voltage, node' or '{output[0]}, current, component'")
         check_form(output[1:], nodes, names, signals, text)
         return
     if output[0] == "voltage":
@@ -96,7 +97,8 @@ def check_form(output, nodes, names, signals, text):
         if output[1] not in names:
             raise ValueError(f"'{text}' names '{output[1]}', but there is no component with that name")
     else:
-        raise ValueError(f"'{text}' should start with voltage, current or frequency (check your @output and @check lines)")
+        kinds = ["voltage", "current"] + list(MEASUREMENTS)
+        raise ValueError(f"'{text}' should start with {', '.join(kinds[:-1])} or {kinds[-1]} (check your @output and @check lines)")
 
 def validate(components, settings):
     if len(components) == 0:
