@@ -1,5 +1,7 @@
 import math
 from components._shared import across, add_currents
+from ai_generated.units import parse_value
+from parsing import split_args, read_expression
 
 TYPE = "V"
 NONLINEAR = False
@@ -47,3 +49,41 @@ def kcl(F, comp, x, node_index, dt):
     k = comp["index"]
     add_currents(F, comp, node_index, [x[k], -x[k]])
     F[k] = across(comp, x, node_index) - comp["v_now"]
+
+
+def parse(name, spec, i):
+    if "$" in spec and not ("(" in spec and not spec.startswith("{")):
+        return {"value": 0.0, "expr": read_expression(spec, i), "source": "DC"}
+    if "(" in spec:
+        if not spec.endswith(")"):
+            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
+        source = spec[:spec.index("(")].strip().upper()
+        inside = spec[spec.index("(") + 1:-1]
+        args = []
+        arg_exprs = {}
+        for part in split_args(inside):
+            if "$" in part:
+                arg_exprs[len(args)] = read_expression(part, i)     # worked out again every step
+                args.append(0.0)
+            else:
+                args.append(parse_value(part))
+        if source == "SIN" and len(args) not in [3, 4]:
+            raise ValueError(f"Line {i + 1}: SIN needs (offset amplitude freq [phase])")
+        if source == "SWEEP" and len(args) != 4:
+            raise ValueError(f"Line {i + 1}: SWEEP needs (V_min V_max f_min f_max)")
+        if source not in ["SIN", "SWEEP"]:
+            raise ValueError(f"Line {i + 1}: unknown source type '{source}'")
+        if len(args) == 3 and source == "SIN":
+            args.append(0)
+        comp = {"source": source, "args": args}
+        if len(arg_exprs) > 0:
+            comp["arg_exprs"] = arg_exprs
+        return comp
+    parts = spec.split()
+    if len(parts) == 1:
+        value = parts[0]
+    elif parts[0].upper() == "DC":
+        value = parts[1]
+    else:
+        raise ValueError(f"Line {i + 1}: can't read source spec '{spec}'")
+    return {"value": parse_value(value), "source": "DC"}

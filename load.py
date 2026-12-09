@@ -1,7 +1,8 @@
 from ai_generated.units import parse_value
 from matplotlib.colors import is_color_like
-from variables import define, substitute, compile_expression
+from variables import define, substitute
 from components import BY_TYPE
+from parsing import split_fields
 
 def read_range(text, i):
     parts = [parse_value(v.strip()) for v in text.split(",")]
@@ -53,136 +54,6 @@ def expand(instance, subcircuits, path=()):
                    "subcircuit": inner["subcircuit"], "line": inner["line"]}
         new_components.extend(expand(renamed, subcircuits, path + (sub_name,)))
     return new_components
-def split_args(inside):
-    parts = [""]
-    depth = 0
-    for char in inside:
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-        if char.isspace() and depth == 0:
-            if parts[-1] != "":
-                parts.append("")
-        else:
-            parts[-1] += char
-    if parts[-1] == "":
-        parts.pop()
-    return parts
-
-def read_expression(text, i):
-    if text.upper().startswith("DC "):
-        text = text[3:].strip()
-    if text.startswith("{") and text.endswith("}"):
-        text = text[1:-1]
-    return compile_expression(text, i)
-
-def split_fields(line):
-    fields = [""]
-    depth = 0
-    for char in line:
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-        if char == "," and depth == 0:
-            fields.append("")
-        else:
-            fields[-1] += char
-    return [field.strip() for field in fields]
-
-DIODE_DEFAULTS = (2.52e-9, 1.752)      # Is and n of a 1N4148, a common small diode
-
-def parse_diode(name, nodes, spec, i):
-    if "$" in spec:
-        raise ValueError(f"Line {i + 1}: a diode's settings can't use signal variables")
-    if "(" in spec:
-        if not spec.endswith(")"):
-            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
-        model = spec[:spec.index("(")].strip().upper()
-        args = [parse_value(a) for a in split_args(spec[spec.index("(") + 1:-1])]
-    else:
-        model = spec.strip().upper()
-        args = []
-    Is, n = DIODE_DEFAULTS
-    bv = None
-    if model == "DIODE":
-        if len(args) not in [0, 2]:
-            raise ValueError(f"Line {i + 1}: DIODE takes no settings, or (Is n) like DIODE(1n 1.8)")
-        if len(args) == 2:
-            Is, n = args
-    elif model == "ZENER":
-        if len(args) not in [1, 3]:
-            raise ValueError(f"Line {i + 1}: ZENER needs (breakdown voltage), or (breakdown Is n) like ZENER(5.1 1n 1.8)")
-        bv = args[0]
-        if len(args) == 3:
-            Is, n = args[1], args[2]
-        if bv <= 0:
-            raise ValueError(f"Line {i + 1}: a ZENER's breakdown voltage must be greater than 0")
-    else:
-        raise ValueError(f"Line {i + 1}: '{spec}' isn't a diode type (DIODE or ZENER)")
-    if Is <= 0 or n <= 0:
-        raise ValueError(f"Line {i + 1}: a diode's Is and n must be greater than 0")
-    return {"name": name, "type": "D", "nodes": nodes, "Is": Is, "n": n, "bv": bv, "ibv": 1e-3, "line": i}
-
-MOSFET_DEFAULTS = {"NMOS": (2.0, 0.1), "PMOS": (-2.0, 0.1)}     # threshold (V) and K (A/V^2), roughly a 2N7000 / BS250
-
-def parse_mosfet(name, nodes, spec, i):
-    if "$" in spec:
-        raise ValueError(f"Line {i + 1}: a MOSFET's settings can't use signal variables")
-    if "(" in spec:
-        if not spec.endswith(")"):
-            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
-        model = spec[:spec.index("(")].strip().upper()
-        args = [parse_value(a) for a in split_args(spec[spec.index("(") + 1:-1])]
-    else:
-        model = spec.strip().upper()
-        args = []
-    if model not in MOSFET_DEFAULTS:
-        raise ValueError(f"Line {i + 1}: '{spec}' isn't a MOSFET type (NMOS or PMOS)")
-    if len(args) == 0:
-        vth, k = MOSFET_DEFAULTS[model]
-        lam = 0.0
-    elif len(args) in [2, 3]:
-        vth, k = args[0], args[1]
-        lam = args[2] if len(args) == 3 else 0.0
-    else:
-        raise ValueError(f"Line {i + 1}: {model} takes no settings, or (threshold K) or (threshold K lambda), like {model}({'-' if model == 'PMOS' else ''}2 1m)")
-    if k <= 0 or lam < 0:
-        raise ValueError(f"Line {i + 1}: a MOSFET's K must be greater than 0, and lambda can't be negative")
-    sign = 1 if model == "NMOS" else -1
-    # a PMOS is worked out as an NMOS with every voltage flipped, so its threshold is flipped too
-    return {"name": name, "type": "M", "nodes": nodes, "sign": sign, "vth": sign * vth, "k": k, "lambda": lam, "line": i}
-
-BJT_DEFAULTS = (100.0, 1e-14)      # beta and Is of a typical small transistor
-
-def parse_bjt(name, nodes, spec, i):
-    if "$" in spec:
-        raise ValueError(f"Line {i + 1}: a transistor's settings can't use signal variables")
-    if "(" in spec:
-        if not spec.endswith(")"):
-            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
-        model = spec[:spec.index("(")].strip().upper()
-        args = [parse_value(a) for a in split_args(spec[spec.index("(") + 1:-1])]
-    else:
-        model = spec.strip().upper()
-        args = []
-    if model not in ["NPN", "PNP"]:
-        raise ValueError(f"Line {i + 1}: '{spec}' isn't a transistor type (NPN or PNP)")
-    if len(args) > 3:
-        raise ValueError(f"Line {i + 1}: {model} takes up to 3 settings, (beta Is Early_voltage), like {model}(200 10f 100)")
-    beta, Is = BJT_DEFAULTS
-    va = None
-    if len(args) >= 1:
-        beta = args[0]
-    if len(args) >= 2:
-        Is = args[1]
-    if len(args) == 3:
-        va = args[2]
-    if beta <= 0 or Is <= 0 or (va is not None and va <= 0):
-        raise ValueError(f"Line {i + 1}: a transistor's beta, Is and Early voltage must be greater than 0")
-    sign = 1 if model == "NPN" else -1
-    return {"name": name, "type": "Q", "nodes": nodes, "sign": sign, "beta": beta, "beta_r": 1.0, "Is": Is, "va": va, "line": i}
 
 def parse_component(line, i):
     values = split_fields(line)
@@ -190,69 +61,15 @@ def parse_component(line, i):
     component_type = values[0][0].upper()
     if component_type not in BY_TYPE:
         raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type ({', '.join(BY_TYPE)}, or X for a subcircuit)")
-    if component_type == "M":
-        if len(values) != 5:
-            raise ValueError(f"Line {i + 1}: '{line}' should have 5 fields: name, drain, gate, source, NMOS(...) or PMOS(...)")
-    elif component_type == "Q":
-        if len(values) != 5:
-            raise ValueError(f"Line {i + 1}: '{line}' should have 5 fields: name, collector, base, emitter, NPN(...) or PNP(...)")
-    elif len(values) != 4:
-        raise ValueError(f"Line {i + 1}: '{line}' should have 4 fields: name, node+, node-, value")
+    kind = BY_TYPE[component_type]
+    if len(values) != len(kind.NODES) + 2:
+        raise ValueError(f"Line {i + 1}: '{line}' should have {len(kind.NODES) + 2} fields: name, {', '.join(kind.NODES)}, {kind.VALUE}")
     nodes = values[1:-1]
     for j in range(len(nodes)):
         if nodes[j] == "gnd":
             nodes[j] = "0"
-    if component_type == "D":
-        return parse_diode(name, nodes, values[-1], i)
-    if component_type == "M":
-        return parse_mosfet(name, nodes, values[-1], i)
-    if component_type == "Q":
-        return parse_bjt(name, nodes, values[-1], i)
-    if "$" in values[3] and not ("(" in values[3] and not values[3].startswith("{")):
-        comp = {"name": name, "type": component_type, "nodes": nodes, "value": 0.0, "expr": read_expression(values[3], i), "line": i}
-        if component_type in ["V", "I"]:
-            comp["source"] = "DC"
-        return comp
-    if component_type in ["V", "I"]:
-        spec = values[3]
-        if "(" in spec:
-            if not spec.endswith(")"):
-                raise ValueError(f"Line {i + 1}: '{line}' is missing a closing ')'")
-            source = spec[:spec.index("(")].strip().upper()
-            inside = spec[spec.index("(") + 1:-1]
-            args = []
-            arg_exprs = {}
-            for part in split_args(inside):
-                if "$" in part:
-                    arg_exprs[len(args)] = read_expression(part, i)     # worked out again every step
-                    args.append(0.0)
-                else:
-                    args.append(parse_value(part))
-            if source == "SIN" and len(args) not in [3, 4]:
-                raise ValueError(f"Line {i + 1}: SIN needs (offset amplitude freq [phase])")
-            if source == "SWEEP" and len(args) != 4:
-                raise ValueError(f"Line {i + 1}: SWEEP needs (V_min V_max f_min f_max)")
-            if source not in ["SIN", "SWEEP"]:
-                raise ValueError(f"Line {i + 1}: unknown source type '{source}'")
-            if len(args) == 3 and source == "SIN":
-                args.append(0)
-            comp = {"name": name, "type": component_type, "nodes": nodes, "source": source, "args": args, "line": i}
-            if len(arg_exprs) > 0:
-                comp["arg_exprs"] = arg_exprs
-        else:
-            parts = spec.split()
-            if len(parts) == 1:
-                value = parts[0]
-            elif parts[0].upper() == "DC":
-                value = parts[1]
-            else:
-                raise ValueError(f"Line {i + 1}: can't read source spec '{spec}'")
-            comp = {"name": name, "type": component_type, "nodes": nodes, "value": parse_value(value), "source": "DC"}
-    else:
-        value = parse_value(values[3])
-        if value <= 0:
-            raise ValueError(f"Line {i + 1}: {name} needs a value greater than 0")
-        comp = {"name": name, "type": component_type, "nodes": nodes, "value": value}
+    comp = kind.parse(name, values[-1], i)      # the part's own settings, read by its own file
+    comp.update({"name": name, "type": component_type, "nodes": nodes, "line": i})
     return comp
 
 def check_form(output, nodes, names, signals, text):

@@ -1,7 +1,10 @@
 from components._shared import voltage, add_currents
+from parsing import read_model
 
 TYPE = "M"
 NONLINEAR = True
+NODES = ["drain", "gate", "source"]
+VALUE = "NMOS(...) or PMOS(...)"
 
 GMIN = 1e-12
 
@@ -64,3 +67,23 @@ def kcl(F, comp, x, node_index, dt):
     i = curve(comp, vg, vd, vs)[0] + GMIN * (vd - vs)
     leak = GMIN * (vg - vs)
     add_currents(F, comp, node_index, [i, leak, -i - leak])
+
+MOSFET_DEFAULTS = {"NMOS": (2.0, 0.1), "PMOS": (-2.0, 0.1)}     # threshold (V) and K (A/V^2), roughly a 2N7000 / BS250
+
+def parse(name, spec, i):
+    model, args = read_model(spec, i, "a MOSFET's")
+    if model not in MOSFET_DEFAULTS:
+        raise ValueError(f"Line {i + 1}: '{spec}' isn't a MOSFET type (NMOS or PMOS)")
+    if len(args) == 0:
+        vth, k = MOSFET_DEFAULTS[model]
+        lam = 0.0
+    elif len(args) in [2, 3]:
+        vth, k = args[0], args[1]
+        lam = args[2] if len(args) == 3 else 0.0
+    else:
+        raise ValueError(f"Line {i + 1}: {model} takes no settings, or (threshold K) or (threshold K lambda), like {model}({'-' if model == 'PMOS' else ''}2 1m)")
+    if k <= 0 or lam < 0:
+        raise ValueError(f"Line {i + 1}: a MOSFET's K must be greater than 0, and lambda can't be negative")
+    sign = 1 if model == "NMOS" else -1
+    # a PMOS is worked out as an NMOS with every voltage flipped, so its threshold is flipped too
+    return {"sign": sign, "vth": sign * vth, "k": k, "lambda": lam}

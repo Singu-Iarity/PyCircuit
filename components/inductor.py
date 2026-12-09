@@ -1,4 +1,5 @@
 from components._shared import across, add_currents
+from parsing import read_positive
 
 TYPE = "L"
 NONLINEAR = False
@@ -28,3 +29,6 @@ def current(comp, x, node_index, dt):
 def kcl(F, comp, x, node_index, dt):
     i = current(comp, x, node_index, dt)
     add_currents(F, comp, node_index, [i, -i])
+
+def parse(name, spec, i):
+    return read_positive(name, spec, i)

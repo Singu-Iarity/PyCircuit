@@ -1,8 +1,11 @@
 from components._shared import voltage, add_currents
 from components.diode import limited_exp, VT
+from parsing import read_model
 
 TYPE = "Q"
 NONLINEAR = True
+NODES = ["collector", "base", "emitter"]
+VALUE = "NPN(...) or PNP(...)"
 
 GMIN = 1e-12
 
@@ -55,3 +58,24 @@ def kcl(F, comp, x, node_index, dt):
     vc, vb, ve = [voltage(node, x, node_index) for node in comp["nodes"]]
     ic, ib = curve(comp, vc, vb, ve)[:2]
     add_currents(F, comp, node_index, [ic, ib, -ic - ib])
+
+BJT_DEFAULTS = (100.0, 1e-14)      # beta and Is of a typical small transistor
+
+def parse(name, spec, i):
+    model, args = read_model(spec, i, "a transistor's")
+    if model not in ["NPN", "PNP"]:
+        raise ValueError(f"Line {i + 1}: '{spec}' isn't a transistor type (NPN or PNP)")
+    if len(args) > 3:
+        raise ValueError(f"Line {i + 1}: {model} takes up to 3 settings, (beta Is Early_voltage), like {model}(200 10f 100)")
+    beta, Is = BJT_DEFAULTS
+    va = None
+    if len(args) >= 1:
+        beta = args[0]
+    if len(args) >= 2:
+        Is = args[1]
+    if len(args) == 3:
+        va = args[2]
+    if beta <= 0 or Is <= 0 or (va is not None and va <= 0):
+        raise ValueError(f"Line {i + 1}: a transistor's beta, Is and Early voltage must be greater than 0")
+    sign = 1 if model == "NPN" else -1
+    return {"sign": sign, "beta": beta, "beta_r": 1.0, "Is": Is, "va": va}

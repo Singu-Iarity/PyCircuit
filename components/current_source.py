@@ -1,4 +1,4 @@
-from components.voltage_source import source_value
+from components.voltage_source import source_value, parse
 from components._shared import add_currents
 
 TYPE = "I"
