@@ -131,7 +131,7 @@ Arguments inside `SIN(...)` and `SWEEP(...)` are separated by **spaces**, not co
 - The frequency of a `SWEEP` changes linearly, so the angle inside `sin` is the *integral* of the frequency. Using `sin(2*pi*f(t)*t)` instead would sweep to about `2*f_max - f_min`, not `f_max`.
 - **How the angle is worked out:** the source keeps a running total of its angle, adding `2*pi * (f_prev + f_now)/2 * dt` each step (the average frequency over the step, times the step). For a fixed `SIN` frequency or a `SWEEP` this is exact, so it matches the formulas in the table. It also keeps the wave smooth when the frequency comes from a signal (section 6b).
 - **Arguments can be expressions or signals:** `SIN(0 1 {1k + 1k * $Vc})`, `SIN(0 {0.5 + 0.5 * $Vm} 10k)`. Spaces inside `{ }` don't split the argument.
-- Pick `@time_step` so there are at least 50-100 steps per cycle of the highest frequency, or the wave comes out jagged and too small. For 10 kHz that means `1us` or smaller.
+- Pick `@time_step` so there are at least 50-100 steps per cycle of the highest frequency, or the wave comes out jagged and too small. For 10 kHz that means `1us` or smaller. Or use `@time_step: auto` (section 7c), which picks the steps itself.
 
 ## 6. Numbers, prefixes, and units
 
@@ -186,6 +186,7 @@ There are two kinds, and the program tells them apart by what's on the right sid
   - **`@output`, `@y_axis`, `@x_axis` and `@check`**, written as just the name: `@output: $P`, `@check: $P`, `@output: frequency, $P`. The label is the name (`$P`), with no unit, because the program can't know what unit V × A should have. Use `@ylabel` to add one.
   - **Inside `SIN(...)` and `SWEEP(...)`**, as any argument: `SIN(0 1 {1k + 1k * $Vc})` (section 6b).
   - Anywhere else (`@time_step`, `@value`, `@at`) is an error.
+- **`$t` is built in:** it is the time in seconds, a signal that is always defined. `$Vm = sin(2 * pi * 200 * $t)` is a 200 Hz sine with no extra source; `R1, a, b, {1k + 500 * sin(2 * pi * 50 * $t)}` is a resistor that wobbles over time; `@output: $t` gives the time itself. Defining your own `$t` is an error.
 - `$name = frequency, ...` isn't supported yet. Use `@output: frequency, ...` instead.
 
 **How signals are worked out:** each time step, after the circuit is solved, the signals are worked out in the order they were defined, so a signal can use any signal above it. Before the first step they get their values at t = 0.
@@ -222,9 +223,11 @@ Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 
 
 | Setting | Required? | Value | Example |
 |---|---|---|---|
-| `@time_step` | yes | Time value (section 6) | `@time_step: 10us` |
+| `@time_step` | yes | Time value (section 6), or `auto` to let the program choose (section 7c) | `@time_step: 10us` |
 | `@sim_time` | yes | Time value, at least as long as `time_step` (which must be greater than 0) | `@sim_time: 20ms` |
 | `@output_type` | yes | `value`, `plot`, or `both` | `@output_type: value` |
+| `@accuracy` | no | Only with `@time_step: auto`: the error each step may add, as a fraction of that value's size (section 7c). Default `1e-6` | `@accuracy: 1e-4` |
+| `@max_step` | no | Only with `@time_step: auto`: the longest step allowed. Default `@sim_time / 100` | `@max_step: 10us` |
 | `@max_value` | no | The runaway limit (section 6b): the run stops early if any voltage, current or signal grows past this. Default `1e9` | `@max_value: 1k` |
 | `@output` (or `@y_axis`) | yes, can repeat | What to measure (below). `@y_axis` is another name for `@output` and works exactly the same; it can read better next to `@x_axis` on an X-Y graph. | `@output: current, R1` |
 | `@plot_file` **(planned)** | no | Path of the `.png` to save. Default: `<input name>.png` | `@plot_file: rc.png` |
@@ -296,7 +299,7 @@ The last graph uses `@y_axis` instead of `@output`; either works.
 
 How it is measured (in `frequency.py`, after the simulation finishes, since one time step alone can't show a frequency):
 
-- The signal's **average over the whole run** is its middle level. A new cycle starts each time the signal rises up through that level. The crossing time is found to a fraction of a time step by drawing a straight line between the two steps on either side.
+- The signal's **average over the whole run** (weighted by time, so uneven steps don't tilt it) is its middle level. A new cycle starts each time the signal rises up through that level. The crossing time is found to a fraction of a time step by drawing a straight line between the two steps on either side.
 - One **period** is the time between two rising crossings in a row, and the frequency is `1 / period`.
 - **Hysteresis:** after a crossing, the signal has to drop more than 2% of its full swing (max − min) below the middle before the next crossing counts, so small wobbles at the middle level aren't counted as cycles.
 
@@ -307,6 +310,27 @@ What the values look like:
 - `@value` can use `Hz` and SI prefixes: `@value: 5.03kHz`.
 - **Limitation:** a signal that dies away toward a level other than its average reads a little off near the end, because its crossings are measured at the wrong level. For example, the ringing current in `tests/frequency_test.pycir` settles at 0 A but averages 0.2 mA, and reads 5003 Hz instead of 5030 Hz. Measuring a voltage that settles near its average (like the capacitor's) avoids this.
 
+## 7c. Automatic time steps (`@time_step: auto`)
+
+With `@time_step: auto`, the program chooses each step's length as it goes: short where things change quickly (a fast start, a sharp edge, a high frequency), long where they change slowly.
+
+```
+@time_step: auto
+@accuracy: 1e-6       optional, this is the default
+@max_step: 10us       optional, default @sim_time / 100
+@sim_time: 20ms
+```
+
+**How it decides:** after solving each step, it also *guesses* the new values by extending a parabola through the last three points. The solver and the parabola are wrong in opposite directions by known amounts, so how far apart they land shows how wrong the step is (`error_ratio` in `solver.py`). If the error is more than `@accuracy` times the biggest size that value has reached, the step is thrown away and tried again shorter. Nothing is saved until a step is accepted, so a rejected step leaves no trace. After a good step, the next one can be up to twice as long.
+
+- **It starts tiny** (a billionth of `@sim_time`) and grows quickly, so a circuit that moves much faster than you'd expect at t = 0 is still followed correctly. With a fixed step, a time constant much shorter than `@time_step` gives a wrong start.
+- **It lands exactly on every `@at` time** in `#expect`, and on `@sim_time`, so checks are exact.
+- **`@accuracy`** is per step, so the error over a whole run is bigger, especially for something that rings for many cycles. Measured against exact answers, the default `1e-6` stayed within 0.1% overall. `1e-4` is about 4× faster but was 2% off on a ringing RLC by the end. Smaller is more accurate and slower.
+- **Small wiggles on top of a big value** get accuracy relative to the big value. If the detail matters, lower `@accuracy`.
+- **`@max_step`** sets the longest step. Lower it for a smoother plot of something slow; raise it for a long, quiet run.
+- **If Newton fails** on a step, the step is tried again a quarter as long. If steps would have to shrink below a millionth of a billionth of `@sim_time`, the run stops early (section 6b), keeping the results so far.
+- The results file and plots use the real (uneven) times, and frequency outputs work the same way.
+
 ## 8. `#expect`: test results (optional)
 
 The block holds one or more **checks**. Each `@check` line starts a new check, and the `@at`, `@value` and `@tolerance` lines below it belong to that check, up to the next `@check`.
@@ -314,7 +338,7 @@ The block holds one or more **checks**. Each `@check` line starts a new check, a
 | Setting | Required? | Value | Example |
 |---|---|---|---|
 | `@check` | no (see "old style" below) | What to check, in the same form as `@output` (section 7): the type, then the node(s) or component | `@check: current, X2.R2` |
-| `@at` | no (default: the final time step) | The time to check at. It must be between `@time_step` and `@sim_time`; the nearest time step is used. | `@at: 1ms` |
+| `@at` | no (default: the final time step) | The time to check at. It must be between `@time_step` and `@sim_time` (with `@time_step: auto`, after 0); the nearest time step is used. With `auto`, a step lands exactly on it. | `@at: 1ms` |
 | `@value` | yes, in every check | The expected result, in base units | `@value: 0.71429m` |
 | `@tolerance` | no (default `1%`) | Allowed error, relative (`1%`) or absolute (`1m`). Can't be negative. Applies to this check only. | `@tolerance: 0.1%` |
 
@@ -381,6 +405,8 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - A missing `@time_step`, `@sim_time` or `@output_type`, or no `@output` lines
 - `@output_type` that isn't `plot`, `value` or `both`
 - `@time_step` of 0 or less, or `@sim_time` shorter than `@time_step`
+- `@accuracy` not between 0 and 1, or `@max_step` of 0 or less, or `@max_step` without `@time_step: auto`
+- A `$t = ...` line (`$t` is the built-in time)
 - Duplicate component names (including the `X1.R1`-style names inside subcircuits)
 - No ground node (`0` / `gnd`) in the circuit
 - An `@output` or `@check` with the wrong form, or one that names a node or component that doesn't exist
@@ -579,6 +605,10 @@ The circuit from section 6b. It settles where V = 10 · 1k / (1k + 100 + 1k·V),
 ### Voltage-controlled oscillator (`tests/vco_test.pycir`)
 
 A `SIN` whose frequency follows a charging capacitor's voltage, so the wave glides from 1 kHz up to 2 kHz. The expected values come from the exact formula (the integral of the frequency) and are checked to within 1 µV, so any mistake in the running angle shows up.
+
+### Automatic steps (`tests/auto_step_test.pycir`)
+
+A 1 ns RC charge inside a 2 ms run, plus the ringing RLC, both with `@time_step: auto` and checked against their exact formulas. With a fixed step, the 1 ns start couldn't even be checked: `@at: 2ns` is shorter than any sensible fixed step.
 
 ### SWEEP with combined and X-Y graphs
 
