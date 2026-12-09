@@ -1,31 +1,13 @@
-import math
 from components._shared import across, add_currents
 from ai_generated.units import parse_value
 from parsing import split_args, read_expression
+from sources import BY_NAME
 
 TYPE = "V"
 BRANCH = True
 
 def source_value(comp, t, dt, sim_time):
-    if comp["source"] == "DC":
-        return comp["value"]
-    args = comp["args"]
-    if comp["source"] == "SIN":
-        offset, amplitude, freq, phase = args
-    elif comp["source"] == "SWEEP":
-        v_min, v_max, f_min, f_max = args
-        offset = (v_max + v_min) / 2
-        amplitude = (v_max - v_min) / 2
-        freq = f_min + (f_max - f_min) * t / sim_time
-        phase = 0
-    else:
-        raise ValueError(f"Unknown source type '{comp['source']}' on {comp['name']}")
-    comp["f_now"] = freq
-    if t == 0:
-        comp["angle_now"] = 0.0
-    else:
-        comp["angle_now"] = comp["angle_prev"] + 2 * math.pi * (comp["f_prev"] + freq) / 2 * dt
-    return offset + amplitude * math.sin(comp["angle_now"] + math.radians(phase))
+    return BY_NAME[comp["source"]].value(comp, t, dt, sim_time)
 
 def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     k = comp["index"]
@@ -67,14 +49,9 @@ def parse(name, spec, i):
                 args.append(0.0)
             else:
                 args.append(parse_value(part))
-        if source == "SIN" and len(args) not in [3, 4]:
-            raise ValueError(f"Line {i + 1}: SIN needs (offset amplitude freq [phase])")
-        if source == "SWEEP" and len(args) != 4:
-            raise ValueError(f"Line {i + 1}: SWEEP needs (V_min V_max f_min f_max)")
-        if source not in ["SIN", "SWEEP"]:
+        if source not in BY_NAME:
             raise ValueError(f"Line {i + 1}: unknown source type '{source}'")
-        if len(args) == 3 and source == "SIN":
-            args.append(0)
+        BY_NAME[source].check(args, i)      # the right number of settings, with any optional ones filled in
         comp = {"source": source, "args": args}
         if len(arg_exprs) > 0:
             comp["arg_exprs"] = arg_exprs
@@ -89,17 +66,13 @@ def parse(name, spec, i):
     return {"value": parse_value(value), "source": "DC"}
 
 def start(comp):
-    comp["angle_prev"] = 0.0
-    comp["f_prev"] = 0.0
+    BY_NAME[comp["source"]].start(comp)
 
 def start_step(comp, x, node_index, h, settling):
-    if "f_now" in comp:
-        comp["f_prev"] = comp["f_now"]
+    BY_NAME[comp["source"]].start_step(comp)
 
 def accept(comp, x, node_index, dt):
-    if "angle_now" in comp:
-        comp["angle_prev"] = comp["angle_now"]
-        comp["f_prev"] = comp["f_now"]
+    BY_NAME[comp["source"]].accept(comp)
 
 def depends_on(comp, node_index):
     return [comp["index"]]

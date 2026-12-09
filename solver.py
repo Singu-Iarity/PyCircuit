@@ -1,5 +1,6 @@
 from components import BY_TYPE
 from components._shared import voltage
+from sources import BY_NAME as SOURCES
 from output import format_value
 import numpy
 import math
@@ -219,10 +220,10 @@ def repeat_period(components, signals):
             raise ValueError(f"@sim_time: auto can't be used with $t ({comp['name']} uses it); set @sim_time yourself")
         if "arg_exprs" in comp:
             raise ValueError(f"@sim_time: auto can't be used with signals inside {comp['name']}'s source; set @sim_time yourself")
-        if comp.get("source") == "SWEEP":
-            raise ValueError(f"@sim_time: auto can't be used with a SWEEP ({comp['name']}), which never settles; set @sim_time yourself")
-        if comp.get("source") == "SIN" and comp["args"][2] != 0:
-            frequencies.append(Fraction(abs(comp["args"][2])).limit_denominator(1000000))
+        if "source" in comp:
+            freq = SOURCES[comp["source"]].repeats(comp)
+            if freq is not None:
+                frequencies.append(Fraction(abs(freq)).limit_denominator(1000000))
     if len(frequencies) == 0:
         return None
     common = frequencies[0]             # the biggest frequency that every frequency is a whole multiple of
