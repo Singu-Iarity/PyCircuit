@@ -1,0 +1,32 @@
+* @time_step: auto, checked against exact answers
+* fast: R = 1, C = 1n, so tau = 1 ns in a 2 ms run. A fixed step can't follow this;
+*       auto starts tiny. Exact: V = 10 * (1 - e^(-t/tau)), so 8.646647 V at 2 ns
+* ring: the RLC from frequency_test, alpha = R/2L = 1000, w0 = 1/sqrt(LC)
+*       Exact: V = 1 - e^(-alpha t) * (cos(wd t) + alpha/wd * sin(wd t)), wd = sqrt(w0^2 - alpha^2)
+#circuit
+V1, in, 0, DC 10
+R1, in, fast, 1
+C1, fast, 0, 1n
+V2, step, 0, DC 1
+R2, step, a, 2
+L1, a, ring, 1m
+C2, ring, 0, 1u
+#sim
+@time_step: auto
+@sim_time: 2ms
+@output_type: value
+@output: voltage, fast
+@output: voltage, ring
+#expect
+@check: voltage, fast
+@at: 2ns
+@value: 8.646647
+@tolerance: 0.01%
+@check: voltage, ring
+@at: 0.5ms
+@value: 1.605596
+@tolerance: 0.1%
+@check: voltage, ring
+@at: 1.234ms
+@value: 0.914328
+@tolerance: 0.2%

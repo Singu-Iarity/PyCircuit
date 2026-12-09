@@ -195,6 +195,28 @@ def advance(components, signals, controls, node_index, N, x_prev, dt, t, sim_tim
     update_states(components, x, node_index, dt)
     return x
 
+DEFAULT_ACCURACY = 1e-6     # @accuracy: the error each step may add, as a fraction of that value's size
+MAX_GROWTH = 2              # a step can be at most twice as long as the one before
+MIN_POINTS = 100            # without @max_step, steps are never longer than sim_time / 100, so plots stay smooth
+
+def predict(history, t_new):
+    # extends a parabola through the last three accepted points (t, x) out to t_new
+    (t0, x0), (t1, x1), (t2, x2) = history
+    slope_01 = (x1 - x0) / (t1 - t0)
+    slope_12 = (x2 - x1) / (t2 - t1)
+    bend = (slope_12 - slope_01) / (t2 - t0)
+    return x2 + slope_12 * (t_new - t2) + bend * (t_new - t2) * (t_new - t1)
+
+def error_ratio(x, x_guess, history, t_new, scale, accuracy):
+    # the step's estimated error divided by the error allowed, so 1 or less means keep it
+    t0, t1, t2 = history[0][0], history[1][0], history[2][0]
+    h = t_new - t2
+    spread = (t_new - t0) * (t_new - t1) * (t_new - t2)
+    share = (h ** 3 / 12) / (h ** 3 / 12 + spread / 6)      # how much of the gap is the solver's own error
+    error = numpy.abs(x - x_guess) * share
+    allowed = accuracy * scale + 1e-12
+    return float(numpy.max(error / allowed))
+
 def find_runaway(x, signal_now, components, node_index, limit):
     # returns a message if anything is nan, infinite, or bigger than limit, otherwise None
     names = {}
@@ -240,6 +262,66 @@ def run_fixed(components, signals, controls, node_index, N, x, settings, times, 
         times.append(t)
         record(settings, values, components, x, node_index, signal_now)
 
+def run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit):
+    sim_time = settings["sim_time"]
+    accuracy = settings.get("accuracy", DEFAULT_ACCURACY)
+    longest = settings.get("max_step", sim_time / MIN_POINTS)      # no step is longer than this
+    stops = sorted(settings.get("check_times", []) + [sim_time])   # times the steps must land on exactly
+    x = numpy.array(x)
+    history = [(0.0, x)]                # the last three accepted (t, x), for predict
+    scale = numpy.abs(x)                # the biggest size each value has reached so far
+    h = min(sim_time * 1e-9, longest)   # start tiny, so a fast start is caught; it grows quickly
+    t = 0.0
+    t_new = 0.0
+    try:
+        while t < sim_time:
+            stop = next(s for s in stops if s > t)
+            remaining = stop - t
+            if remaining <= h:
+                h_try = remaining
+            elif remaining < 2 * h:
+                h_try = remaining / 2       # two even steps instead of a normal one and a sliver
+            else:
+                h_try = h
+            if h_try == remaining:
+                t_new = stop
+            else:
+                t_new = t + h_try
+            try:
+                x_new = numpy.array(solve_step(components, signals, controls, node_index, N, x, h_try, t_new, sim_time))
+            except (NoConvergence, ValueError, numpy.linalg.LinAlgError) as error:
+                h = h_try / 4
+                if h < sim_time * 1e-15:
+                    raise SimulationStopped(f"{error}, even with a step of {format_value(h_try, 's')}")
+                continue
+            if len(history) == 3:
+                ratio = error_ratio(x_new, predict(history, t_new), history, t_new, numpy.maximum(scale, numpy.abs(x_new)), accuracy)
+            else:
+                ratio = 0.0                 # the first two steps have nothing to compare against
+            if ratio > 1:
+                h = h_try * max(0.2, 0.9 * ratio ** (-1 / 3))      # too much error: try again, shorter
+                if h < sim_time * 1e-15:
+                    raise SimulationStopped("the steps had to get too small to keep the error down")
+                continue
+            update_states(components, x_new, node_index, h_try)
+            t = t_new
+            x = x_new
+            history = (history + [(t, x)])[-3:]
+            scale = numpy.maximum(scale, numpy.abs(x))
+            signal_now = compute_signals(signals, components, x, node_index, t)
+            problem = find_runaway(x, signal_now, components, node_index, limit)
+            if problem is not None:
+                raise SimulationStopped(problem)
+            times.append(t)
+            record(settings, values, components, x, node_index, signal_now)
+            if ratio == 0:
+                growth = MAX_GROWTH
+            else:
+                growth = min(MAX_GROWTH, 0.9 * ratio ** (-1 / 3))
+            h = min(max(h_try * growth, h), longest)
+    except SimulationStopped as error:
+        settings["stopped"] = f"the simulation stopped at {format_value(t_new, 's')}: {error}"
+
 def run_sim(components, settings):
     values = []
     dt = settings["time_step"]
@@ -269,11 +351,18 @@ def run_sim(components, settings):
         if "expr" in comp or "arg_exprs" in comp:
             controls = find_controls(signals, components, node_index)
     limit = settings.get("max_value", 1e9)
+    if dt == "auto":
+        start_dt = settings["sim_time"] * 1e-6
+    else:
+        start_dt = dt
     try:
-        x = initial_state(components, signals, controls, node_index, N, dt, settings["sim_time"])
+        x = initial_state(components, signals, controls, node_index, N, start_dt, settings["sim_time"])
     except NoConvergence as error:
         raise ValueError(f"couldn't work out the starting state at 0 s: {error}")
-    run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit)
+    if dt == "auto":
+        run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit)
+    else:
+        run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit)
     for i in range(len(settings["outputs"])):
         if settings["outputs"][i][0] == "frequency":
             values[i] = frequency_series(times, values[i])
