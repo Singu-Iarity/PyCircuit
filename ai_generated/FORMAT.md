@@ -65,6 +65,8 @@ Comments go on their own line only. There are no comments at the end of a line.
 | `L` | Inductor | henries | `L1, 1, 2, 10m` |
 | `V` | Voltage source | volts | `V1, in, 0, DC 10` |
 | `I` | Current source | amps | `I1, 0, 1, DC 1m` |
+| `D` | Diode (section 4b): `node+` is the anode, `node-` the cathode | a model | `D1, in, out, DIODE` |
+| `M` | MOSFET (section 4c): **5 fields**, `name, drain, gate, source, model` | a model | `M1, out, in, 0, NMOS(2 1m)` |
 | `X` | Subcircuit instance (section 4a) | none | `X1, in, out, LOWPASS` |
 
 - Any other first letter is an error.
@@ -89,6 +91,52 @@ Sources are the exceptions:
 | `R`, `C`, `L` | Current flows into `node+`, through the component, and out of `node-` | `R1, a, b, 1k` with V(a) > V(b) reports a positive current |
 | `V` | Current flows **out of the + terminal** into the circuit, so a source that is supplying power reports a positive current | `V1, in, 0, DC 10` driving a load reports a positive current |
 | `I` | The source pulls current out of `node+` and **pushes it into `node-`** (the SPICE convention). The reported current is the source's own value. | `I1, 0, out, DC 1m` pushes 1 mA into `out` and reports `+1 mA` |
+| `D` | Current flows from anode to cathode (forward), the same as `R` | a conducting diode reports a positive current |
+| `M` | Current flows **into the drain and out of the source** | an NMOS that is on reports a positive current; a PMOS that is on reports a negative one |
+
+## 4b. Diodes (`D`)
+
+```
+D1, anode, cathode, DIODE              a typical small diode (like a 1N4148)
+D2, a, k, DIODE(1n 1.8)                your own Is and n
+DZ1, a, k, ZENER(5.1)                  also conducts backwards, 1 mA at 5.1 V reverse
+DZ2, a, k, ZENER(5.1 1n 1.8)           Zener with your own Is and n
+```
+
+- **The model** is the Shockley diode equation: `I = Is * (e^(V / (n * VT)) - 1)`, where `V` is anode minus cathode and `VT = 25.865 mV` (room temperature).
+  - **`Is`** (saturation current, default `2.52n`) sets where it turns on.
+  - **`n`** (ideality factor, default `1.752`) sets how sharp the turn-on is.
+  - The default diode drops about 0.65 V at a few mA.
+- **`ZENER(bv)`** adds a backwards exponential, scaled so exactly 1 mA flows at `bv` volts reverse.
+- **No signal variables** inside the brackets; constants and `{ }` math are fine.
+- **How it is solved:** a diode makes the circuit nonlinear, so every step uses Newton (section 6b). At each pass the diode is replaced by its tangent line at the current guess: a resistor with the curve's slope, plus a current source. Repeating this converges on the exact diode answer. Past about e⁴⁰ the exponential carries on as a straight line, so a wild guess can't overflow. Each diode also has a 1 TΩ resistor across it, so a diode that is off never leaves a node cut off.
+- With `@time_step: auto`, `@accuracy: 1e-4` is usually plenty for circuits with switching diodes, and much faster than the default.
+
+## 4c. MOSFETs (`M`)
+
+```
+M1, drain, gate, source, NMOS              a typical small NMOS (threshold 2 V, K = 0.1 A/V²)
+M2, d, g, s, NMOS(2 1m)                    threshold 2 V, K = 1 mA/V²
+M3, d, g, s, NMOS(2 1m 0.02)               plus lambda = 0.02 /V
+M4, d, g, s, PMOS(-2 1m)                   PMOS: threshold is negative, like on a datasheet
+```
+
+A MOSFET line has **5 fields**: name, drain, gate, source, model.
+
+**The model** is the square law (SPICE level 1). With `vov = Vgs - threshold`:
+
+| Region | When | Drain current |
+|---|---|---|
+| Off | `vov <= 0` | 0 |
+| Triode (acts like a resistor) | `Vds < vov` | `K * (vov * Vds - Vds² / 2) * (1 + lambda * Vds)` |
+| Saturation | `Vds >= vov` | `K / 2 * vov² * (1 + lambda * Vds)` |
+
+- **`lambda`** (default 0) adds the small slope real transistors have in saturation. Give it a small value (like `0.01`) in circuits where two transistors fight, such as a CMOS inverter at its switching point; with 0, the output there isn't pinned to one value.
+- **A PMOS** works the same with every voltage flipped.
+- **Symmetric:** if the drain is below the source (above, for a PMOS), the two swap roles and the current flows backwards, as in a real MOSFET used as a switch.
+- **The gate draws no current.** There is a 1 TΩ leak from gate to source and from drain to source, so a gate reached only through a capacitor, or a transistor that is off, never leaves a node cut off.
+- **No signal variables** inside the brackets.
+- **Solved with Newton** like the diode (section 4b), using three slopes (one each for the gate, drain and source voltages).
 
 ## 4a. Subcircuits
 
@@ -385,8 +433,9 @@ All of these stop the program with a message instead of a crash. Errors about a 
 **Checked line by line:**
 
 - A line outside any block
-- A component line that doesn't have exactly 4 fields
+- A component line that doesn't have exactly 4 fields (5 for a MOSFET)
 - An unknown component type letter
+- An unknown diode or MOSFET model, the wrong number of settings in its brackets, a signal variable inside them, a Zener breakdown of 0 or less, or a MOSFET `K` of 0 or less or a negative `lambda`
 - A resistor, capacitor or inductor with a value of 0 or less
 - A value that can't be parsed (bad number, prefix, or unit)
 - A source spec with a missing `)`, an unknown keyword (like `PULSE(...)`), or the wrong number of arguments
@@ -605,6 +654,14 @@ The circuit from section 6b. It settles where V = 10 · 1k / (1k + 100 + 1k·V),
 ### Voltage-controlled oscillator (`tests/vco_test.pycir`)
 
 A `SIN` whose frequency follows a charging capacitor's voltage, so the wave glides from 1 kHz up to 2 kHz. The expected values come from the exact formula (the integral of the frequency) and are checked to within 1 µV, so any mistake in the running angle shows up.
+
+### Diodes and MOSFETs (`tests/diode_test.pycir`, `tests/mosfet_test.pycir`)
+
+Each checks a few circuits against exact answers worked out by hand or by bisection:
+- **Diodes:** a forward diode, a Zener regulator, and a full-wave bridge whose ripple is at 100 Hz.
+- **MOSFETs:** saturation, triode, a PMOS, and a CMOS inverter whose input ramps with `{5 * $t / 1m}` and which switches at exactly half the supply.
+
+`tests/current_feedback_test.pycir` checks component values that depend on a *current* signal, including a diode's.
 
 ### Automatic steps (`tests/auto_step_test.pycir`)
 
