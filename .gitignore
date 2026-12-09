@@ -1,2 +1,9 @@
 __pycache__/
 *.pyc
+
+# plots and results files written next to main.py
+/*.png
+/*.csv
+
+# personal test circuits
+experiments/
