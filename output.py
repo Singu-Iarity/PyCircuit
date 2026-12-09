@@ -86,7 +86,10 @@ def check_expect(check, settings, times, values):
     if check["at"] is None:
         step = len(times) - 1
     else:
-        step = min(round(check["at"] / settings["time_step"]) - 1, len(times) - 1)   # times[k] is (k + 1) * dt
+        step = 0
+        for k in range(len(times)):
+            if abs(times[k] - check["at"]) < abs(times[step] - check["at"]):
+                step = k
     wanted = check["value"]
     got = values[check["output"]][step]
     if check["relative"]:

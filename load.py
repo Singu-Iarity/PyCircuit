@@ -249,7 +249,7 @@ def parse_lines(lines: list, final=True):
     instances = []
     current_sub = None
     variables = {}
-    settings["signals"] = {}
+    settings["signals"] = {"t": {"time": True}}     # $t is built in: the time, in seconds
     for i in range(len(lines)):
         line = lines[i].strip()
         if line == "" or line.startswith("*"):

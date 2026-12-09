@@ -71,7 +71,9 @@ def initial_state(components, signals, controls, node_index, N, dt, sim_time):
 def compute_signals(signals, components, x, node_index, t, dt=None):
     signal_now = {}
     for name in signals:
-        if "form" in signals[name]:
+        if "time" in signals[name]:
+            signal_now[name] = t
+        elif "form" in signals[name]:
             signal_now[name] = get_output(signals[name]["form"], components, x, node_index, dt)
         else:
             try:
@@ -209,12 +211,38 @@ def find_runaway(x, signal_now, components, node_index, limit):
             return f"${name} reached {signal_now[name]:g}, past the limit of {limit:g} (@max_value)"
     return None
 
-def run_sim(components, settings):
-    values = []
+def record(settings, values, components, x, node_index, signal_now):
+    for i in range(len(settings["outputs"])):
+        output = settings["outputs"][i]
+        if output[0] == "frequency":
+            output = output[1:]
+        if output[0].startswith("$"):
+            values[i].append(signal_now[output[0][1:]])
+        else:
+            values[i].append(get_output(output, components, x, node_index))
+
+def run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit):
     dt = settings["time_step"]
     steps = round(settings["sim_time"] / dt)
     if steps < 1:
         raise ValueError(f"sim_time ({settings['sim_time']:g} s) must be longer than time_step {format_value(dt, "s")} ({dt:.3g} s)")
+    for step in range(1, steps + 1):
+        t = step * dt
+        try:
+            x = advance(components, signals, controls, node_index, N, x, dt, t, settings["sim_time"])
+            signal_now = compute_signals(signals, components, x, node_index, t)
+            problem = find_runaway(x, signal_now, components, node_index, limit)
+            if problem is not None:
+                raise SimulationStopped(problem)
+        except SimulationStopped as error:
+            settings["stopped"] = f"the simulation stopped at {format_value(t, 's')}: {error}"
+            break
+        times.append(t)
+        record(settings, values, components, x, node_index, signal_now)
+
+def run_sim(components, settings):
+    values = []
+    dt = settings["time_step"]
     times = []
     for i in range(len(settings["outputs"])):
         values.append([])
@@ -245,27 +273,7 @@ def run_sim(components, settings):
         x = initial_state(components, signals, controls, node_index, N, dt, settings["sim_time"])
     except NoConvergence as error:
         raise ValueError(f"couldn't work out the starting state at 0 s: {error}")
-    signal_now = compute_signals(signals, components, x, node_index, 0)
-    for step in range(1, steps + 1):
-        t = step * dt
-        try:
-            x = advance(components, signals, controls, node_index, N, x, dt, t, settings["sim_time"])
-            signal_now = compute_signals(signals, components, x, node_index, t)
-            problem = find_runaway(x, signal_now, components, node_index, limit)
-            if problem is not None:
-                raise SimulationStopped(problem)
-        except SimulationStopped as error:
-            settings["stopped"] = f"the simulation stopped at {format_value(t, 's')}: {error}"
-            break
-        times.append(t)
-        for i in range(len(settings["outputs"])):
-            output = settings["outputs"][i]
-            if output[0] == "frequency":
-                output = output[1:]
-            if output[0].startswith("$"):
-                values[i].append(signal_now[output[0][1:]])
-            else:
-                values[i].append(get_output(output, components, x, node_index))
+    run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit)
     for i in range(len(settings["outputs"])):
         if settings["outputs"][i][0] == "frequency":
             values[i] = frequency_series(times, values[i])

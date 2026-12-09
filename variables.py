@@ -53,6 +53,8 @@ def define(line, variables, signals, i):
     if match is None or match.group(2) == "":
         raise ValueError(f"Line {i + 1}: a variable line looks like '$name = value'")
     name, text = match.group(1), match.group(2)
+    if name == "t":
+        raise ValueError(f"Line {i + 1}: $t is the built-in time, so it can't be redefined")
     variables.pop(name, None)
     signals.pop(name, None)
 

@@ -3,7 +3,10 @@ HYSTERESIS = 0.02       # 2% of the signal's full swing (max - min)
 def rising_crossings(times, signal):
     if len(signal) < 2:
         return []
-    middle = sum(signal) / len(signal)
+    area = 0
+    for k in range(1, len(signal)):
+        area += (signal[k] + signal[k - 1]) / 2 * (times[k] - times[k - 1])
+    middle = area / (times[-1] - times[0])
     swing = max(signal) - min(signal)
     if swing <= 1e-9 * max(abs(max(signal)), abs(min(signal)), 1e-30):
         return []
