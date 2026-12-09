@@ -1,4 +1,9 @@
-def stamp(A, b, comp, node_index):
+from components._shared import across
+
+TYPE = "R"
+NONLINEAR = False
+
+def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     g = 1 / comp["value"]
     node_1 = comp["nodes"][0]
     node_2 = comp["nodes"][1]
@@ -11,3 +16,6 @@ def stamp(A, b, comp, node_index):
     if ia is not None and ib is not None:
         A[ia][ib] -= g
         A[ib][ia] -= g
+
+def current(comp, x, node_index, dt):
+    return across(comp, x, node_index) / comp["value"]

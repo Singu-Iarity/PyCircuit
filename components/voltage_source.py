@@ -1,5 +1,8 @@
 import math
 
+TYPE = "V"
+NONLINEAR = False
+
 def source_value(comp, t, dt, sim_time):
     if comp["source"] == "DC":
         return comp["value"]
@@ -21,7 +24,7 @@ def source_value(comp, t, dt, sim_time):
         comp["angle_now"] = comp["angle_prev"] + 2 * math.pi * (comp["f_prev"] + freq) / 2 * dt
     return offset + amplitude * math.sin(comp["angle_now"] + math.radians(phase))
 
-def stamp(A, b, comp, node_index, t, dt, sim_time):
+def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     k = comp["index"]
     b[k] = source_value(comp, t, dt, sim_time)
     node_1 = comp["nodes"][0]
@@ -34,3 +37,6 @@ def stamp(A, b, comp, node_index, t, dt, sim_time):
     if ib is not None:
         A[ib][k] -= 1
         A[k][ib] -= 1
+
+def current(comp, x, node_index, dt):
+    return -x[comp["index"]]

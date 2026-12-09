@@ -1,6 +1,7 @@
 from ai_generated.units import parse_value
 from matplotlib.colors import is_color_like
 from variables import define, substitute, compile_expression
+from components import BY_TYPE
 
 def read_range(text, i):
     parts = [parse_value(v.strip()) for v in text.split(",")]
@@ -148,8 +149,8 @@ def parse_component(line, i):
     values = split_fields(line)
     name = values[0]
     component_type = values[0][0].upper()
-    if component_type not in ["R", "C", "L", "V", "I", "D", "M"]:
-        raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V, I, D or M, or X for a subcircuit)")
+    if component_type not in BY_TYPE:
+        raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type ({', '.join(BY_TYPE)}, or X for a subcircuit)")
     if component_type == "M":
         if len(values) != 5:
             raise ValueError(f"Line {i + 1}: '{line}' should have 5 fields: name, drain, gate, source, NMOS(...) or PMOS(...)")

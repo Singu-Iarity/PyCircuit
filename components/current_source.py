@@ -1,6 +1,9 @@
 from components.voltage_source import source_value
 
-def stamp(A, b, comp, node_index, t, dt, sim_time):
+TYPE = "I"
+NONLINEAR = False
+
+def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     I = source_value(comp, t, dt, sim_time)
     comp["i_now"] = I
     ia = node_index.get(comp["nodes"][0])
@@ -9,3 +12,6 @@ def stamp(A, b, comp, node_index, t, dt, sim_time):
         b[ia] -= I
     if ib is not None:
         b[ib] += I
+
+def current(comp, x, node_index, dt):
+    return comp["i_now"]

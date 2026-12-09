@@ -1,3 +1,8 @@
+from components._shared import voltage
+
+TYPE = "M"
+NONLINEAR = True
+
 GMIN = 1e-12
 
 def square_law(comp, vgs, vds):
@@ -12,7 +17,7 @@ def square_law(comp, vgs, vds):
     base = k / 2 * vov ** 2
     return base * (1 + lam * vds), k * vov * (1 + lam * vds), base * lam
 
-def current(comp, vg, vd, vs):
+def curve(comp, vg, vd, vs):
     sign = comp["sign"]
     vg, vd, vs = sign * vg, sign * vd, sign * vs
     if vd >= vs:
@@ -24,10 +29,10 @@ def current(comp, vg, vd, vs):
         slopes = (-gm, gm + gds, -gds)
     return sign * i, slopes
 
-def stamp(A, b, comp, node_index, x):
+def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     rows = [node_index.get(node) for node in comp["nodes"]]
     v = [x[r] if r is not None else 0.0 for r in rows]
-    i, slopes = current(comp, v[1], v[0], v[2])
+    i, slopes = curve(comp, v[1], v[0], v[2])
     order = (rows[1], rows[0], rows[2])
     i_eq = i - slopes[0] * v[1] - slopes[1] * v[0] - slopes[2] * v[2]
     drain, gate, source = rows
@@ -49,3 +54,7 @@ def leak(A, a, b):
     if a is not None and b is not None:
         A[a][b] -= GMIN
         A[b][a] -= GMIN
+
+def current(comp, x, node_index, dt):
+    vd, vg, vs = [voltage(node, x, node_index) for node in comp["nodes"]]
+    return curve(comp, vg, vd, vs)[0]
