@@ -7,3 +7,7 @@ __pycache__/
 
 # personal test circuits
 experiments/
+
+# autograder specific stuff leftover from the final project version
+/STDIN
+/USING_GRAPHICS
