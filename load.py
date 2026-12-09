@@ -67,8 +67,22 @@ def read_expression(text, i):
         text = text[1:-1]
     return compile_expression(text, i)
 
+def split_fields(line):
+    fields = [""]
+    depth = 0
+    for char in line:
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        if char == "," and depth == 0:
+            fields.append("")
+        else:
+            fields[-1] += char
+    return [field.strip() for field in fields]
+
 def parse_component(line, i):
-    values = [v.strip() for v in line.split(",")]
+    values = split_fields(line)
     if len(values) != 4:
         raise ValueError(f"Line {i + 1}: '{line}' should have 4 fields: name, node+, node-, value")
     name = values[0]

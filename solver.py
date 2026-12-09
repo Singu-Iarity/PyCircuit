@@ -344,7 +344,14 @@ def run_sim(components, settings):
     signals = settings["signals"]
     signal_now = {}
     for name in signals:
-        signal_now[name] = 0.0
+        if "code" in signals[name]:
+            # (fixed by Claude) an expression signal is worked out from the ones above it, not just set to 0
+            try:
+                signal_now[name] = run_expression(signals[name]["code"], signal_now)
+            except Exception as error:
+                raise ValueError(f"at 0 s, ${name} (line {signals[name]['line'] + 1}) couldn't be worked out ({error})")
+        else:
+            signal_now[name] = 0.0
     update_values(components, signal_now, 0)
     controls = None
     for comp in components:
