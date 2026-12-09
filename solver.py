@@ -1,4 +1,4 @@
-from components import resistor, capacitor, inductor, diode, voltage_source, current_source
+from components import resistor, capacitor, inductor, diode, mosfet, voltage_source, current_source
 from output import format_value
 import numpy
 from frequency import frequency_series
@@ -42,7 +42,9 @@ def build_matrix(components, node_index, N, dt, t, sim_time, x=None):
         elif components[i]["type"] == "I":
             current_source.stamp(A, b, components[i], node_index, t, dt, sim_time)
         elif components[i]["type"] == "D":
-            diode.stamp(A, b, components[i], node_index, x)     # straight-line stand-in at the guess x
+            diode.stamp(A, b, components[i], node_index, x)
+        elif components[i]["type"] == "M":
+            mosfet.stamp(A, b, components[i], node_index, x)
     return A, b
 
 def initial_state(components, signals, controls, node_index, N, dt, sim_time):
@@ -124,7 +126,7 @@ def find_controls(signals, components, node_index):
             comp = next(c for c in components if c["name"] == form[1])
             if comp["type"] == "V":
                 controls.append(comp["index"])
-            nodes = comp["nodes"] if comp["type"] in ["R", "C", "L"] else []
+            nodes = comp["nodes"] if comp["type"] in ["R", "C", "L", "D"] else []
         for node in nodes:
             if node != "0":
                 controls.append(node_index[node])
@@ -355,7 +357,7 @@ def run_sim(components, settings):
     update_values(components, signal_now, 0)
     controls = None
     for comp in components:
-        if comp["type"] == "D":
+        if comp["type"] in ["D", "M"]:
             controls = []
     for comp in components:
         if "expr" in comp or "arg_exprs" in comp:
@@ -422,6 +424,9 @@ def get_output(output, components, x, node_index, dt=None):
         if comp["type"] == "D":
             v = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
             return diode.current(comp, v)[0]
+        if comp["type"] == "M":
+            vd, vg, vs = [voltage(node, x, node_index) for node in comp["nodes"]]
+            return mosfet.current(comp, vg, vd, vs)[0]          # drain to source
         else:
             raise ValueError(f"No component of type '{comp['type']}'")
     else:

@@ -1,0 +1,25 @@
+* Component values that depend on a CURRENT signal, so Newton must nudge that component's nodes
+* R2 depends on its own current: I = 10 / (500 + 100k * I), so 100k I^2 + 500 I - 10 = 0, I = 7.807764 mA
+* R1 depends on the diode's current: (5 - V) = (1k + 100k * I) * I with I from the diode equation,
+*   solved by bisection: I = 3.283688 mA
+$Ir = current, R2
+$Id = current, D1
+#circuit
+V2, b, 0, DC 10
+R2, b, 0, {500 + 100k * $Ir}
+V1, a, 0, DC 5
+R1, a, k, {1k + 100k * $Id}
+D1, k, 0, DIODE
+#sim
+@time_step: 1us
+@sim_time: 10us
+@output_type: value
+@output: current, R2
+@output: current, D1
+#expect
+@check: current, R2
+@value: 7.807764m
+@tolerance: 0.0001%
+@check: current, D1
+@value: 3.283688m
+@tolerance: 0.0001%

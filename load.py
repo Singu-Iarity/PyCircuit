@@ -115,19 +115,54 @@ def parse_diode(name, nodes, spec, i):
         raise ValueError(f"Line {i + 1}: a diode's Is and n must be greater than 0")
     return {"name": name, "type": "D", "nodes": nodes, "Is": Is, "n": n, "bv": bv, "ibv": 1e-3, "line": i}
 
+MOSFET_DEFAULTS = {"NMOS": (2.0, 0.1), "PMOS": (-2.0, 0.1)}     # threshold (V) and K (A/V^2), roughly a 2N7000 / BS250
+
+def parse_mosfet(name, nodes, spec, i):
+    if "$" in spec:
+        raise ValueError(f"Line {i + 1}: a MOSFET's settings can't use signal variables")
+    if "(" in spec:
+        if not spec.endswith(")"):
+            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
+        model = spec[:spec.index("(")].strip().upper()
+        args = [parse_value(a) for a in split_args(spec[spec.index("(") + 1:-1])]
+    else:
+        model = spec.strip().upper()
+        args = []
+    if model not in MOSFET_DEFAULTS:
+        raise ValueError(f"Line {i + 1}: '{spec}' isn't a MOSFET type (NMOS or PMOS)")
+    if len(args) == 0:
+        vth, k = MOSFET_DEFAULTS[model]
+        lam = 0.0
+    elif len(args) in [2, 3]:
+        vth, k = args[0], args[1]
+        lam = args[2] if len(args) == 3 else 0.0
+    else:
+        raise ValueError(f"Line {i + 1}: {model} takes no settings, or (threshold K) or (threshold K lambda), like {model}({'-' if model == 'PMOS' else ''}2 1m)")
+    if k <= 0 or lam < 0:
+        raise ValueError(f"Line {i + 1}: a MOSFET's K must be greater than 0, and lambda can't be negative")
+    sign = 1 if model == "NMOS" else -1
+    # a PMOS is worked out as an NMOS with every voltage flipped, so its threshold is flipped too
+    return {"name": name, "type": "M", "nodes": nodes, "sign": sign, "vth": sign * vth, "k": k, "lambda": lam, "line": i}
+
 def parse_component(line, i):
     values = split_fields(line)
-    if len(values) != 4:
-        raise ValueError(f"Line {i + 1}: '{line}' should have 4 fields: name, node+, node-, value")
     name = values[0]
     component_type = values[0][0].upper()
-    nodes = values[1:3]
-    if "gnd" in nodes:
-        nodes[nodes.index("gnd")] = "0"
-    if component_type not in ["R", "C", "L", "V", "I", "D"]:
-        raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V, I or D, or X for a subcircuit)")
+    if component_type not in ["R", "C", "L", "V", "I", "D", "M"]:
+        raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V, I, D or M, or X for a subcircuit)")
+    if component_type == "M":
+        if len(values) != 5:
+            raise ValueError(f"Line {i + 1}: '{line}' should have 5 fields: name, drain, gate, source, NMOS(...) or PMOS(...)")
+    elif len(values) != 4:
+        raise ValueError(f"Line {i + 1}: '{line}' should have 4 fields: name, node+, node-, value")
+    nodes = values[1:-1]
+    for j in range(len(nodes)):
+        if nodes[j] == "gnd":
+            nodes[j] = "0"
     if component_type == "D":
-        return parse_diode(name, nodes, values[3], i)
+        return parse_diode(name, nodes, values[-1], i)
+    if component_type == "M":
+        return parse_mosfet(name, nodes, values[-1], i)
     if "$" in values[3] and not ("(" in values[3] and not values[3].startswith("{")):
         comp = {"name": name, "type": component_type, "nodes": nodes, "value": 0.0, "expr": read_expression(values[3], i), "line": i}
         if component_type in ["V", "I"]:

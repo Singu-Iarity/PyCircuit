@@ -1,0 +1,42 @@
+* Built-in MOSFETs, checked against exact answers from the square law
+* sat:   10 V through 1k, gate 3 V, NMOS(2 1m): I = 1m/2 * (3 - 2)^2 = 0.5 mA, so V(sat) = 9.5 V
+* tri:   10 V through 10k, gate 5 V: on as a resistor (triode), 5V^2 - 31V + 10 = 0, so V(tri) = 0.341377 V
+* pmos:  source at 10 V, gate 7 V, PMOS(-2 1m): 0.5 mA into 1k, so V(pd) = 0.5 V
+* inv:   CMOS inverter with matched transistors switches at exactly half the supply: 2.5 V in gives 2.5 V out
+#circuit
+Vdd, dd, 0, DC 10
+Vg3, g3, 0, DC 3
+Vg5, g5, 0, DC 5
+Vg7, g7, 0, DC 7
+Rsat, dd, sat, 1k
+M1, sat, g3, 0, NMOS(2 1m)
+Rtri, dd, tri, 10k
+M2, tri, g5, 0, NMOS(2 1m)
+M3, pd, g7, dd, PMOS(-2 1m)
+Rpd, pd, 0, 1k
+V5, d5, 0, DC 5
+Vin, in, 0, {5 * $t / 1m}
+Mp, inv, in, d5, PMOS(-1 1m 0.01)
+Mn, inv, in, 0, NMOS(1 1m 0.01)
+#sim
+@time_step: auto
+@sim_time: 1ms
+@output_type: value
+@output: voltage, sat
+@output: voltage, tri
+@output: voltage, pd
+@output: voltage, inv
+#expect
+@check: voltage, sat
+@value: 9.5
+@tolerance: 0.0001%
+@check: voltage, tri
+@value: 0.341377
+@tolerance: 0.001%
+@check: voltage, pd
+@value: 0.5
+@tolerance: 0.0001%
+@check: voltage, inv
+@at: 0.5ms
+@value: 2.5
+@tolerance: 1u
