@@ -5,6 +5,7 @@
 #                     or:  python -m ai_generated.run_tests   (from the project root)
 
 import os
+os.environ["OPENBLAS_NUM_THREADS"] = "1"     # same as main.py: one thread is far faster for these small matrices
 import sys
 
 # Make the project root importable (so "import load" works) no matter where this is run from.
