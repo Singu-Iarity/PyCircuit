@@ -67,6 +67,7 @@ Comments go on their own line only. There are no comments at the end of a line.
 | `I` | Current source | amps | `I1, 0, 1, DC 1m` |
 | `D` | Diode (section 4b): `node+` is the anode, `node-` the cathode | a model | `D1, in, out, DIODE` |
 | `M` | MOSFET (section 4c): **5 fields**, `name, drain, gate, source, model` | a model | `M1, out, in, 0, NMOS(2 1m)` |
+| `Q` | BJT (section 4d): **5 fields**, `name, collector, base, emitter, model` | a model | `Q1, out, b, 0, NPN(200)` |
 | `X` | Subcircuit instance (section 4a) | none | `X1, in, out, LOWPASS` |
 
 - Any other first letter is an error.
@@ -93,6 +94,7 @@ Sources are the exceptions:
 | `I` | The source pulls current out of `node+` and **pushes it into `node-`** (the SPICE convention). The reported current is the source's own value. | `I1, 0, out, DC 1m` pushes 1 mA into `out` and reports `+1 mA` |
 | `D` | Current flows from anode to cathode (forward), the same as `R` | a conducting diode reports a positive current |
 | `M` | Current flows **into the drain and out of the source** | an NMOS that is on reports a positive current; a PMOS that is on reports a negative one |
+| `Q` | The reported current is the **collector** current, flowing into the collector | an NPN that is on reports a positive current; a PNP that is on reports a negative one |
 
 ## 4b. Diodes (`D`)
 
@@ -137,6 +139,41 @@ A MOSFET line has **5 fields**: name, drain, gate, source, model.
 - **The gate draws no current.** There is a 1 TΩ leak from gate to source and from drain to source, so a gate reached only through a capacitor, or a transistor that is off, never leaves a node cut off.
 - **No signal variables** inside the brackets.
 - **Solved with Newton** like the diode (section 4b), using three slopes (one each for the gate, drain and source voltages).
+
+## 4d. BJTs (`Q`)
+
+```
+Q1, collector, base, emitter, NPN          a typical small transistor (beta 100, Is = 10 fA)
+Q2, c, b, e, NPN(200)                      your own current gain (beta)
+Q3, c, b, e, NPN(200 5f)                   beta and Is
+Q4, c, b, e, NPN(200 5f 50)                plus an Early voltage of 50 V
+Q5, c, b, e, PNP(100)                      a PNP
+```
+
+A BJT line has **5 fields**: name, collector, base, emitter, model. The settings are optional and fill in from the left.
+
+**The model** is Ebers–Moll: two diode junctions (base–emitter and base–collector) back to back. With `VT = 25.865 mV`:
+
+- `fwd = Is * (e^(Vbe / VT) - 1)` and `rev = Is * (e^(Vbc / VT) - 1)`
+- Collector current: `Ic = (fwd - rev) * (1 - Vbc / VA) - rev / beta_r`
+- Base current: `Ib = fwd / beta + rev / beta_r`
+- The emitter carries both: `Ie = Ic + Ib`
+
+`beta_r` (the reverse gain) is 1. Without an Early voltage, the `(1 - Vbc / VA)` part is left out.
+
+| Region | When | What it does |
+|---|---|---|
+| Off | both junctions off | almost no current |
+| Active | base–emitter on, base–collector off | `Ic ≈ beta * Ib`: an amplifier |
+| Saturated | both junctions on | the collector sits about 0.1 V above the emitter: a closed switch |
+| Reverse | base–collector on only | works backwards with a gain of `beta_r` (a transistor wired upside down) |
+
+- **The Early voltage** `VA` (default: none) adds the small slope real transistors have in the active region: a bigger `Vce` lets a little more current through. It is the BJT's version of the MOSFET's `lambda`, and matters for amplifier gain.
+- **A PNP** works the same with every voltage and current flipped.
+- **Leaks:** each junction has a 1 TΩ resistor across it, so a transistor that is off never leaves a node cut off.
+- **No signal variables** inside the brackets.
+- **Solved with Newton** like the diode, using the slopes of the collector and base currents against all three node voltages.
+- **No junction capacitance.** A real transistor has a few pF across each junction, which sets how fast it can switch. This model has none, so a circuit that flips by positive feedback (like a two-transistor astable oscillator) flips *instantly*, and `@time_step: auto` can't follow an instant jump (section 7c). Add small capacitors yourself, such as `Cbe1, b1, 0, 10p` and `Cbc1, b1, c1, 2p`; with them, a 47k / 10n astable ran at about 1.44 kHz.
 
 ## 4a. Subcircuits
 
@@ -378,6 +415,7 @@ With `@time_step: auto`, the program chooses each step's length as it goes: shor
 - **`@max_step`** sets the longest step. Lower it for a smoother plot of something slow; raise it for a long, quiet run.
 - **If Newton fails** on a step, the step is tried again a quarter as long. If steps would have to shrink below a millionth of a billionth of `@sim_time`, the run stops early (section 6b), keeping the results so far.
 - The results file and plots use the real (uneven) times, and frequency outputs work the same way.
+- **An instant jump can't be crossed.** A value that jumps with no time in between, such as `{5 * (sin(2 * pi * 1k * $t) > 0)}` (a square wave made from `$t`), has the same big error however short the step that crosses it, so the steps shrink until the run stops. Give the edge a little time instead (`{5 * min(1, max(0, ($t - 1m) / 10u))}` rises from 0 to 5 V over 10 µs starting at 1 ms), or use a fixed `@time_step`.
 
 ## 7d. Automatic run length (`@sim_time: auto`)
 
@@ -459,9 +497,9 @@ All of these stop the program with a message instead of a crash. Errors about a 
 **Checked line by line:**
 
 - A line outside any block
-- A component line that doesn't have exactly 4 fields (5 for a MOSFET)
+- A component line that doesn't have exactly 4 fields (5 for a MOSFET or BJT)
 - An unknown component type letter
-- An unknown diode or MOSFET model, the wrong number of settings in its brackets, a signal variable inside them, a Zener breakdown of 0 or less, or a MOSFET `K` of 0 or less or a negative `lambda`
+- An unknown diode, MOSFET or BJT model, the wrong number of settings in its brackets, a signal variable inside them, a Zener breakdown of 0 or less, a MOSFET `K` of 0 or less or a negative `lambda`, or a BJT beta, `Is` or Early voltage of 0 or less
 - A resistor, capacitor or inductor with a value of 0 or less
 - A value that can't be parsed (bad number, prefix, or unit)
 - A source spec with a missing `)`, an unknown keyword (like `PULSE(...)`), or the wrong number of arguments
@@ -690,6 +728,10 @@ Each checks a few circuits against exact answers worked out by hand or by bisect
 - **MOSFETs:** saturation, triode, a PMOS, and a CMOS inverter whose input ramps with `{5 * $t / 1m}` and which switches at exactly half the supply.
 
 `tests/current_feedback_test.pycir` checks component values that depend on a *current* signal, including a diode's.
+
+### BJTs (`tests/bjt_test.pycir`)
+
+Four transistors checked against the Ebers–Moll equations solved separately (with scipy): an NPN in the active region, a saturated NPN switch, a PNP, and a 4-resistor bias with an emitter resistor and an Early voltage. The first transistor also drives a 1 MΩ load through an uncharged 10 µF capacitor. At the very first, tiny start-up step that capacitor is almost a short circuit, which used to drown Newton's answer in rounding; Newton now works out each node's leftover current from each component's own current (`kcl` in each component file), so it stays exact.
 
 ### Automatic steps (`tests/auto_step_test.pycir`)
 
