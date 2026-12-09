@@ -1,4 +1,4 @@
-hysteresis = 0.02       # 2% of the signal's full swing (max - min)
+HYSTERESIS = 0.02       # 2% of the signal's full swing (max - min)
 
 def rising_crossings(times, signal):
     if len(signal) < 2:
@@ -7,7 +7,7 @@ def rising_crossings(times, signal):
     swing = max(signal) - min(signal)
     if swing <= 1e-9 * max(abs(max(signal)), abs(min(signal)), 1e-30):
         return []
-    low = middle - hysteresis * swing
+    low = middle - HYSTERESIS * swing
 
     crossings = []
     armed = signal[0] < low
