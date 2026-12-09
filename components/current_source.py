@@ -1,4 +1,4 @@
-from components.voltage_source import source_value, parse
+from components.voltage_source import source_value, parse, start, start_step, accept
 from components._shared import add_currents
 
 TYPE = "I"
@@ -20,3 +20,7 @@ def current(comp, x, node_index, dt):
 def kcl(F, comp, x, node_index, dt):
     i = current(comp, x, node_index, dt)
     add_currents(F, comp, node_index, [i, -i])
+
+
+def depends_on(comp, node_index):
+    return []

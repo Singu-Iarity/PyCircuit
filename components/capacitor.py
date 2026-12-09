@@ -2,7 +2,7 @@ from components._shared import across, add_currents
 from parsing import read_positive
 
 TYPE = "C"
-NONLINEAR = False
+POSITIVE = True
 
 def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     g = 2 * comp["value"] / dt
@@ -32,3 +32,19 @@ def kcl(F, comp, x, node_index, dt):
 
 def parse(name, spec, i):
     return read_positive(name, spec, i)
+
+def start(comp):
+    comp["q_prev"] = 0.0
+    comp["i_prev"] = 0.0
+
+def start_step(comp, x, node_index, h, settling):
+    v = across(comp, x, node_index)
+    if settling:
+        comp["q_prev"] = comp["value"] * v
+    else:
+        comp["i_prev"] = (comp["value"] * v - comp["q_prev"]) / h
+
+def accept(comp, x, node_index, dt):
+    q_now = comp["value"] * across(comp, x, node_index)
+    comp["i_prev"] = 2 * (q_now - comp["q_prev"]) / dt - comp["i_prev"]
+    comp["q_prev"] = q_now

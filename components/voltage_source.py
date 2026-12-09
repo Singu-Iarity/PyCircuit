@@ -4,7 +4,7 @@ from ai_generated.units import parse_value
 from parsing import split_args, read_expression
 
 TYPE = "V"
-NONLINEAR = False
+BRANCH = True
 
 def source_value(comp, t, dt, sim_time):
     if comp["source"] == "DC":
@@ -87,3 +87,19 @@ def parse(name, spec, i):
     else:
         raise ValueError(f"Line {i + 1}: can't read source spec '{spec}'")
     return {"value": parse_value(value), "source": "DC"}
+
+def start(comp):
+    comp["angle_prev"] = 0.0
+    comp["f_prev"] = 0.0
+
+def start_step(comp, x, node_index, h, settling):
+    if "f_now" in comp:
+        comp["f_prev"] = comp["f_now"]
+
+def accept(comp, x, node_index, dt):
+    if "angle_now" in comp:
+        comp["angle_prev"] = comp["angle_now"]
+        comp["f_prev"] = comp["f_now"]
+
+def depends_on(comp, node_index):
+    return [comp["index"]]

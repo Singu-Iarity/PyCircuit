@@ -24,7 +24,7 @@ def index_sources(components, node_index):
     next_number = len(node_index)
 
     for i in range(len(components)):
-        if components[i]["type"] == "V":
+        if BY_TYPE[components[i]["type"]].BRANCH:
             components[i]["index"] = next_number
             next_number += 1
     return next_number
@@ -46,20 +46,7 @@ def initial_state(components, signals, controls, node_index, N, dt, sim_time):
             h = dt * 1e-3
         x = solve_step(components, signals, controls, node_index, N, x, 2 * h, 0, sim_time)
         for comp in components:
-            v = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
-            if comp["type"] == "C":
-                if settling:
-                    comp["q_prev"] = comp["value"] * v
-                else:
-                    comp["i_prev"] = (comp["value"] * v - comp["q_prev"]) / h
-            elif comp["type"] == "L":
-                if settling:
-                    comp["phi_prev"] = comp["phi_prev"] + h * v
-                    comp["i_prev"] = comp["phi_prev"] / comp["value"]
-                else:
-                    comp["v_prev"] = v
-            elif "f_now" in comp:
-                comp["f_prev"] = comp["f_now"]
+            BY_TYPE[comp["type"]].start_step(comp, x, node_index, h, settling)
     return x
 
 def compute_signals(signals, components, x, node_index, t, dt=None):
@@ -83,7 +70,7 @@ def update_values(components, signal_now, t):
                 value = run_expression(comp["expr"], signal_now)
             except Exception as error:
                 raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s value (line {comp['line'] + 1}) couldn't be worked out ({error})")
-            if comp["type"] in ["R", "C", "L"] and not value > 0:
+            if BY_TYPE[comp["type"]].POSITIVE and not value > 0:
                 raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s value became {value:g}, but it has to stay above 0")
             comp["value"] = value
         if "arg_exprs" in comp:
@@ -114,9 +101,8 @@ def find_controls(signals, components, node_index):
             nodes = form[1:]
         else:
             comp = next(c for c in components if c["name"] == form[1])
-            if comp["type"] == "V":
-                controls.append(comp["index"])
-            nodes = comp["nodes"] if comp["type"] not in ["V", "I"] else []
+            controls.extend(BY_TYPE[comp["type"]].depends_on(comp, node_index))
+            nodes = []
         for node in nodes:
             if node != "0":
                 controls.append(node_index[node])
@@ -166,18 +152,7 @@ def solve_step(components, signals, controls, node_index, N, x_guess, dt, t, sim
 
 def update_states(components, x, node_index, dt):
     for comp in components:
-        v_now = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
-        if comp["type"] == "C":
-            q_now = comp["value"] * v_now
-            comp["i_prev"] = 2 * (q_now - comp["q_prev"]) / dt - comp["i_prev"]
-            comp["q_prev"] = q_now
-        elif comp["type"] == "L":
-            comp["phi_prev"] = comp["phi_prev"] + dt / 2 * (v_now + comp["v_prev"])
-            comp["i_prev"] = comp["phi_prev"] / comp["value"]
-            comp["v_prev"] = v_now
-        elif "angle_now" in comp:
-            comp["angle_prev"] = comp["angle_now"]
-            comp["f_prev"] = comp["f_now"]
+        BY_TYPE[comp["type"]].accept(comp, x, node_index, dt)
 
 def advance(components, signals, controls, node_index, N, x_prev, dt, t, sim_time, depth=0):
     # one step from t - dt to t; if it fails, try it as two half steps instead
@@ -219,7 +194,7 @@ def find_runaway(x, signal_now, components, node_index, limit):
     for node in node_index:
         names[node_index[node]] = f"V({node})"
     for comp in components:
-        if comp["type"] == "V":
+        if BY_TYPE[comp["type"]].BRANCH:
             names[comp["index"]] = f"I({comp['name']})"
     for k in range(len(x)):
         if not abs(x[k]) <= limit:
@@ -244,9 +219,9 @@ def repeat_period(components, signals):
             raise ValueError(f"@sim_time: auto can't be used with $t ({comp['name']} uses it); set @sim_time yourself")
         if "arg_exprs" in comp:
             raise ValueError(f"@sim_time: auto can't be used with signals inside {comp['name']}'s source; set @sim_time yourself")
-        if comp["type"] in ["V", "I"] and comp["source"] == "SWEEP":
+        if comp.get("source") == "SWEEP":
             raise ValueError(f"@sim_time: auto can't be used with a SWEEP ({comp['name']}), which never settles; set @sim_time yourself")
-        if comp["type"] in ["V", "I"] and comp["source"] == "SIN" and comp["args"][2] != 0:
+        if comp.get("source") == "SIN" and comp["args"][2] != 0:
             frequencies.append(Fraction(abs(comp["args"][2])).limit_denominator(1000000))
     if len(frequencies) == 0:
         return None
@@ -434,17 +409,8 @@ def run_sim(components, settings):
         values.append([])
     node_index = build_index(components)
     N = index_sources(components, node_index)
-    for i in range(len(components)):
-        if components[i]["type"] == "C":
-            components[i]["q_prev"] = 0.0
-            components[i]["i_prev"] = 0.0
-        elif components[i]["type"] == "L":
-            components[i]["phi_prev"] = 0.0
-            components[i]["i_prev"] = 0.0
-            components[i]["v_prev"] = 0.0
-        elif components[i]["type"] in ["V", "I"]:
-            components[i]["angle_prev"] = 0.0
-            components[i]["f_prev"] = 0.0
+    for comp in components:
+        BY_TYPE[comp["type"]].start(comp)
     signals = settings["signals"]
     signal_now = {}
     for name in signals:

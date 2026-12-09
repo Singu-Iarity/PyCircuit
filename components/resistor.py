@@ -2,7 +2,7 @@ from components._shared import across, add_currents
 from parsing import read_positive
 
 TYPE = "R"
-NONLINEAR = False
+POSITIVE = True
 
 def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     g = 1 / comp["value"]
