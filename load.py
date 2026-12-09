@@ -266,8 +266,8 @@ def parse_lines(lines: list, final=True):
                 line_list = [l.strip() for l in line.split(":", 1)]
                 sim_var = line_list[0][1:]
                 if sim_var == "y_axis":
-                    sim_var = "output"      # @y_axis is another name for @output (it pairs with @x_axis)
-                if sim_var in ["time_step", "sim_time"]:
+                    sim_var = "output"
+                if sim_var in ["time_step", "sim_time", "max_value"]:
                     settings[sim_var] = parse_value(line_list[1])
                 elif sim_var == "x_axis":
                     if current_plot is None:

@@ -43,14 +43,14 @@ def build_matrix(components, node_index, N, dt, t, sim_time):
             current_source.stamp(A, b, components[i], node_index, t, sim_time)
     return A, b
 
-def initial_state(components, node_index, N, dt, sim_time):
+def initial_state(components, signals, controls, node_index, N, dt, sim_time):
+    x = [0.0] * N
     for settling in [True, False]:
         if settling:
             h = dt * 1e-6
         else:
             h = dt * 1e-3
-        A, b = build_matrix(components, node_index, N, 2 * h, 0, sim_time)
-        x = solve(A, b)
+        x = solve_step(components, signals, controls, node_index, N, x, 2 * h, 0, sim_time)
         for comp in components:
             v = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
             if comp["type"] == "C":
@@ -66,11 +66,11 @@ def initial_state(components, node_index, N, dt, sim_time):
                     comp["v_prev"] = v
     return x
 
-def compute_signals(signals, components, x, node_index, t):
+def compute_signals(signals, components, x, node_index, t, dt=None):
     signal_now = {}
     for name in signals:
         if "form" in signals[name]:
-            signal_now[name] = get_output(signals[name]["form"], components, x, node_index)
+            signal_now[name] = get_output(signals[name]["form"], components, x, node_index, dt)
         else:
             try:
                 signal_now[name] = run_expression(signals[name]["code"], signal_now)
@@ -91,6 +91,112 @@ def update_values(components, signal_now, t):
 
 def solve(A, b):
     return [float(v) for v in numpy.linalg.solve(A, b)]
+class NoConvergence(Exception):
+    pass
+
+class SimulationStopped(Exception):
+    pass
+
+MAX_ITERATIONS = 50     # Newton passes per step before giving up on that step size
+MAX_HALVINGS = 10       # a step can be split down to 1/1024 of @time_step
+
+def find_controls(signals, components, node_index):
+    controls = []
+    for name in signals:
+        if "form" not in signals[name]:
+            continue
+        form = signals[name]["form"]
+        if form[0] == "voltage":
+            nodes = form[1:]
+        else:
+            comp = next(c for c in components if c["name"] == form[1])
+            if comp["type"] == "V":
+                controls.append(comp["index"])
+            nodes = comp["nodes"] if comp["type"] in ["R", "C", "L"] else []
+        for node in nodes:
+            if node != "0":
+                controls.append(node_index[node])
+    return sorted(set(controls))
+
+def residual(components, signals, node_index, N, x, dt, t, sim_time):
+    # how far x is from balancing the circuit equations, with $ values worked out from x itself
+    signal_now = compute_signals(signals, components, x, node_index, t, dt)
+    update_values(components, signal_now, t)
+    A, b = build_matrix(components, node_index, N, dt, t, sim_time)
+    return A, A @ x - numpy.array(b), signal_now
+
+def newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, sim_time):
+    x = numpy.array(x_guess, dtype=float)
+    A, F, signal_now = residual(components, signals, node_index, N, x, dt, t, sim_time)
+    for iteration in range(MAX_ITERATIONS):
+        J = A.copy()
+        for j in controls:
+            nudge = 1e-7 * (abs(x[j]) + 1e-3)
+            x_nudged = x.copy()
+            x_nudged[j] += nudge
+            F_nudged = residual(components, signals, node_index, N, x_nudged, dt, t, sim_time)[1]
+            J[:, j] = (F_nudged - F) / nudge
+        dx = numpy.linalg.solve(J, -F)
+        full_step = True
+        for attempt in range(30):
+            try:
+                A, F, signal_now = residual(components, signals, node_index, N, x + dx, dt, t, sim_time)
+                break
+            except ValueError:
+                dx = dx / 2         # that jump made a value invalid, so try a shorter one
+                full_step = False
+        else:
+            raise NoConvergence("every guess made a component value go to 0 or below")
+        x = x + dx
+        if full_step and numpy.all(numpy.abs(dx) <= 1e-9 * numpy.abs(x) + 1e-12):
+            return [float(v) for v in x]
+    raise NoConvergence(f"the feedback didn't settle within {MAX_ITERATIONS} passes")
+
+def solve_step(components, signals, controls, node_index, N, x_guess, dt, t, sim_time):
+    if controls is None:        # no $ component values: one plain solve, exactly as before
+        A, b = build_matrix(components, node_index, N, dt, t, sim_time)
+        return solve(A, b)
+    return newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, sim_time)
+
+def update_states(components, x, node_index, dt):
+    for comp in components:
+        v_now = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
+        if comp["type"] == "C":
+            q_now = comp["value"] * v_now
+            comp["i_prev"] = 2 * (q_now - comp["q_prev"]) / dt - comp["i_prev"]
+            comp["q_prev"] = q_now
+        elif comp["type"] == "L":
+            comp["phi_prev"] = comp["phi_prev"] + dt / 2 * (v_now + comp["v_prev"])
+            comp["i_prev"] = comp["phi_prev"] / comp["value"]
+            comp["v_prev"] = v_now
+
+def advance(components, signals, controls, node_index, N, x_prev, dt, t, sim_time, depth=0):
+    # one step from t - dt to t; if it fails, try it as two half steps instead
+    try:
+        x = solve_step(components, signals, controls, node_index, N, x_prev, dt, t, sim_time)
+    except (NoConvergence, ValueError, numpy.linalg.LinAlgError) as error:
+        if depth == MAX_HALVINGS:
+            raise SimulationStopped(f"{error}, even with a step {2 ** depth} times smaller")
+        x = advance(components, signals, controls, node_index, N, x_prev, dt / 2, t - dt / 2, sim_time, depth + 1)
+        return advance(components, signals, controls, node_index, N, x, dt / 2, t, sim_time, depth + 1)
+    update_states(components, x, node_index, dt)
+    return x
+
+def find_runaway(x, signal_now, components, node_index, limit):
+    # returns a message if anything is nan, infinite, or bigger than limit, otherwise None
+    names = {}
+    for node in node_index:
+        names[node_index[node]] = f"V({node})"
+    for comp in components:
+        if comp["type"] == "V":
+            names[comp["index"]] = f"I({comp['name']})"
+    for k in range(len(x)):
+        if not abs(x[k]) <= limit:
+            return f"{names[k]} reached {x[k]:g}, past the limit of {limit:g} (@max_value)"
+    for name in signal_now:
+        if not abs(signal_now[name]) <= limit:
+            return f"${name} reached {signal_now[name]:g}, past the limit of {limit:g} (@max_value)"
+    return None
 
 def run_sim(components, settings):
     values = []
@@ -116,27 +222,27 @@ def run_sim(components, settings):
     for name in signals:
         signal_now[name] = 0.0
     update_values(components, signal_now, 0)
-    x = initial_state(components, node_index, N, dt, settings["sim_time"])
+    controls = None
+    for comp in components:
+        if "expr" in comp:
+            controls = find_controls(signals, components, node_index)
+    limit = settings.get("max_value", 1e9)
+    try:
+        x = initial_state(components, signals, controls, node_index, N, dt, settings["sim_time"])
+    except NoConvergence as error:
+        raise ValueError(f"couldn't work out the starting state at 0 s: {error}")
     signal_now = compute_signals(signals, components, x, node_index, 0)
     for step in range(1, steps + 1):
         t = step * dt
-        update_values(components, signal_now, t)
-        A, b = build_matrix(components, node_index, N, dt, t, settings["sim_time"])
-        x = solve(A, b)
-        for i in range(len(components)):
-            node_1_voltage = voltage(components[i]["nodes"][0], x, node_index)
-            node_2_voltage = voltage(components[i]["nodes"][1], x, node_index)
-            if components[i]["type"] == "C":
-                v_now = node_1_voltage - node_2_voltage
-                q_now = components[i]["value"] * v_now
-                components[i]["i_prev"] = 2 * (q_now - components[i]["q_prev"]) / dt - components[i]["i_prev"]
-                components[i]["q_prev"] = q_now
-            elif components[i]["type"] == "L":
-                v_now = node_1_voltage - node_2_voltage
-                components[i]["phi_prev"] = components[i]["phi_prev"] + dt / 2 * (v_now + components[i]["v_prev"])
-                components[i]["i_prev"] = components[i]["phi_prev"] / components[i]["value"]
-                components[i]["v_prev"] = v_now
-        signal_now = compute_signals(signals, components, x, node_index, t)
+        try:
+            x = advance(components, signals, controls, node_index, N, x, dt, t, settings["sim_time"])
+            signal_now = compute_signals(signals, components, x, node_index, t)
+            problem = find_runaway(x, signal_now, components, node_index, limit)
+            if problem is not None:
+                raise SimulationStopped(problem)
+        except SimulationStopped as error:
+            settings["stopped"] = f"the simulation stopped at {format_value(t, 's')}: {error}"
+            break
         times.append(t)
         for i in range(len(settings["outputs"])):
             output = settings["outputs"][i]
@@ -161,7 +267,7 @@ def voltage(node, x, node_index):
     else:
         return x[node_index[node]]
 
-def get_output(output, components, x, node_index):
+def get_output(output, components, x, node_index, dt=None):
     output_type = output[0]
     if output_type == "voltage":
         if len(output) == 2:
@@ -181,6 +287,11 @@ def get_output(output, components, x, node_index):
             return (va - vb) / comp["value"]
         if comp["type"] == "V":
             return -x[comp["index"]]
+        if comp["type"] in ["C", "L"] and dt is not None:
+            v = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
+            if comp["type"] == "C":
+                return 2 * (comp["value"] * v - comp["q_prev"]) / dt - comp["i_prev"]
+            return (comp["phi_prev"] + dt / 2 * (v + comp["v_prev"])) / comp["value"]
         if comp["type"] == "L":
             return comp["i_prev"]
         if comp["type"] == "C":

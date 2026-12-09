@@ -53,7 +53,6 @@ def plot_results(settings, times, values, path):
     for plot in plots:
         if "x" in plot:
             custom_x = True
-    # graphs can only share one time axis if none of them uses a custom x axis
     fig, axes = plt.subplots(len(plots), 1, sharex=not custom_x, squeeze=False, figsize=(7, 2.5 * len(plots) + 1))
     for p in range(len(plots)):
         plot = plots[p]
@@ -108,9 +107,15 @@ def show_results(settings, times, values, input_path, num_components, elapsed, e
         base = "manual"
     else:
         base = os.path.splitext(os.path.basename(input_path))[0]
+    if "stopped" in settings:
+        print(f"Warning: {settings['stopped']}. The results below are up to that point.")
+    if len(times) == 0:
+        return
     print_summary(settings, times, values)
     print(f"Simulated {num_components} components over {len(times)} time steps in {format_value(elapsed, "s")} ({elapsed:.3g} s)")
-    if expect is not None:
+    if expect is not None and "stopped" in settings:
+        print("The #expect checks were skipped because the simulation stopped early.")
+    elif expect is not None:
         for check in expect["checks"]:
             status, message = check_expect(check, settings, times, values)
             print(f"{status}: {message}")

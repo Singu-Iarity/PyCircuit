@@ -27,6 +27,8 @@ def run_one(path):
         return "SKIP", "no #expect block"
 
     times, values = run_sim(components, settings)
+    if "stopped" in settings:
+        return "ERROR", settings["stopped"]
     # same comparison main.py uses, so the two can't disagree
     lines = []
     failed = 0
