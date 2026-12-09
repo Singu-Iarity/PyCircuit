@@ -192,10 +192,11 @@ X2, a, b, LOWPASS
 ```
 
 - **Defining one:** `#subcircuit <NAME>, <port>, <port>, ...`. The ports are the subcircuit's connection points. The lines below the header are ordinary component lines, up to the next block header.
-- **Using one:** in `#circuit`, write `X<name>, <node>, <node>, ..., <NAME>`. The nodes connect to the ports in order, so `X1, src, a, LOWPASS` connects `in` to `src` and `out` to `a`. The number of nodes must match the number of ports.
+- **Using one:** in `#circuit` (or inside another subcircuit), write `X<name>, <node>, <node>, ..., <NAME>`. The nodes connect to the ports in order, so `X1, src, a, LOWPASS` connects `in` to `src` and `out` to `a`. The number of nodes must match the number of ports.
 - **Ground is shared:** `0` / `gnd` inside a subcircuit is the circuit's ground. It can't be a port.
 - **Names inside an instance** get the instance name in front: the parts of `X1` become `X1.R1`, `X1.C1` and so on, and its internal node `mid` becomes `X1.mid`. Use these names in `@output`, for example `@output: voltage, X1.mid` or `@output: current, X2.R2`.
-- Subcircuits can't contain `X` lines (no subcircuits inside subcircuits), and each name can only be defined once.
+- **Subcircuits inside subcircuits:** a subcircuit can use other subcircuits with `X` lines, as deep as you like, and in any order in the file. The names stack up: if `FULLADD` uses `X1, a, b, s, HALFADD` and `HALFADD` has an internal node `m`, then in `X7, ..., FULLADD` that node is `X7.X1.m` and the parts are `X7.X1.R1` and so on.
+- A subcircuit can't end up inside itself, directly or through others (`A` uses `B` and `B` uses `A`), since that would never end. Each name can only be defined once.
 
 ## 5. Source specs (value field of `V` / `I`)
 
@@ -506,7 +507,7 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - `@ylabel`, `@ylim` or `@x_axis` before any `@plot`, or `@color` before any `@output`
 - A range (`@xlim`, `@ylim`) that doesn't have exactly two values, smallest first
 - An unknown `@color`
-- A bad `#subcircuit` header (no name, no ports, defined twice, or ground used as a port), or an `X` line inside a subcircuit
+- A bad `#subcircuit` header (no name, no ports, defined twice, or ground used as a port), or a subcircuit that ends up inside itself
 - An unknown setting in `#expect`
 - A bad `$` line, a variable used before it is defined, or an expression that can't be read or worked out
 - A signal variable used somewhere other than a component value (including inside `SIN(...)` / `SWEEP(...)`), `@output`, `@y_axis`, `@x_axis` or `@check`

@@ -19,31 +19,40 @@ def read_instance(line, i):
             nodes[j] = "0"
     return {"name": values[0], "nodes": nodes, "subcircuit": values[-1], "line": i}
 
-def expand(instance, subcircuits):
+def expand(instance, subcircuits, path=()):
     name = instance["name"]
-    if instance["subcircuit"] not in subcircuits:
-        raise ValueError(f"Line {instance['line'] + 1}: no subcircuit named '{instance['subcircuit']}'")
-    sub = subcircuits[instance["subcircuit"]]
+    sub_name = instance["subcircuit"]
+    if sub_name not in subcircuits:
+        raise ValueError(f"Line {instance['line'] + 1}: no subcircuit named '{sub_name}'")
+    if sub_name in path:
+        raise ValueError(f"Line {instance['line'] + 1}: subcircuit '{sub_name}' ends up inside itself ({' -> '.join(path + (sub_name,))}), which would never end")
+    sub = subcircuits[sub_name]
     if len(instance["nodes"]) != len(sub["ports"]):
-        raise ValueError(f"Line {instance['line'] + 1}: {instance['subcircuit']} has {len(sub['ports'])} ports, but {name} connects {len(instance['nodes'])} nodes")
+        raise ValueError(f"Line {instance['line'] + 1}: {sub_name} has {len(sub['ports'])} ports, but {name} connects {len(instance['nodes'])} nodes")
     port_map = {}
     for j in range(len(sub["ports"])):
         port_map[sub["ports"][j]] = instance["nodes"][j]
+
+    def rename(node):
+        if node == "0":
+            return "0"
+        if node in port_map:
+            return port_map[node]
+        return name + "." + node
+
     new_components = []
     for comp in sub["components"]:
         copy = dict(comp)
         copy["name"] = name + "." + comp["name"]
-        copy["nodes"] = []
-        for node in comp["nodes"]:
-            if node == "0":
-                copy["nodes"].append("0")
-            elif node in port_map:
-                copy["nodes"].append(port_map[node])
-            else:
-                copy["nodes"].append(name + "." + node)
+        copy["nodes"] = [rename(node) for node in comp["nodes"]]
+        if "args" in copy:
+            copy["args"] = list(copy["args"])
         new_components.append(copy)
+    for inner in sub["instances"]:
+        renamed = {"name": name + "." + inner["name"], "nodes": [rename(node) for node in inner["nodes"]],
+                   "subcircuit": inner["subcircuit"], "line": inner["line"]}
+        new_components.extend(expand(renamed, subcircuits, path + (sub_name,)))
     return new_components
-
 def split_args(inside):
     parts = [""]
     depth = 0
@@ -415,7 +424,7 @@ def parse_lines(lines: list, final=True):
                 if "0" in fields[1:] or "gnd" in fields[1:]:
                     raise ValueError(f"Line {i + 1}: ground can't be a port, it is already shared")
                 current_sub = fields[0]
-                subcircuits[current_sub] = {"ports": fields[1:], "components": []}
+                subcircuits[current_sub] = {"ports": fields[1:], "components": [], "instances": []}
             continue
         if current_block == "circuit":
             if line[0].upper() == "X":
@@ -424,8 +433,9 @@ def parse_lines(lines: list, final=True):
                 components.append(parse_component(line, i))
         elif current_block == "subcircuit":
             if line[0].upper() == "X":
-                raise ValueError(f"Line {i + 1}: subcircuits inside subcircuits aren't supported")
-            subcircuits[current_sub]["components"].append(parse_component(line, i))
+                subcircuits[current_sub]["instances"].append(read_instance(line, i))
+            else:
+                subcircuits[current_sub]["components"].append(parse_component(line, i))
         elif current_block == "sim":
             if line.startswith("@"):
                 line_list = [l.strip() for l in line.split(":", 1)]
