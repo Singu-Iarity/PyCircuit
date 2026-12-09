@@ -1,6 +1,6 @@
 def stamp(A, b, comp, node_index, dt):
     g = 2 * comp["value"] / dt
-    i_eq = g * comp["v_prev"] + comp["i_prev"]
+    i_eq = 2 * comp["q_prev"] / dt + comp["i_prev"]
     node_1 = comp["nodes"][0]
     node_2 = comp["nodes"][1]
     ia = node_index.get(node_1)

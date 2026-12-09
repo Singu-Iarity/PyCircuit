@@ -54,12 +54,13 @@ def initial_state(components, node_index, N, dt, sim_time):
             v = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
             if comp["type"] == "C":
                 if settling:
-                    comp["v_prev"] = v
+                    comp["q_prev"] = comp["value"] * v
                 else:
-                    comp["i_prev"] = comp["value"] / h * (v - comp["v_prev"])
+                    comp["i_prev"] = (comp["value"] * v - comp["q_prev"]) / h
             elif comp["type"] == "L":
                 if settling:
-                    comp["i_prev"] = comp["i_prev"] + h / comp["value"] * v
+                    comp["phi_prev"] = comp["phi_prev"] + h * v
+                    comp["i_prev"] = comp["phi_prev"] / comp["value"]
                 else:
                     comp["v_prev"] = v
 
@@ -79,9 +80,10 @@ def run_sim(components, settings):
     N = index_sources(components, node_index)
     for i in range(len(components)):
         if components[i]["type"] == "C":
-            components[i]["v_prev"] = 0.0
+            components[i]["q_prev"] = 0.0
             components[i]["i_prev"] = 0.0
         elif components[i]["type"] == "L":
+            components[i]["phi_prev"] = 0.0
             components[i]["i_prev"] = 0.0
             components[i]["v_prev"] = 0.0
     initial_state(components, node_index, N, dt, settings["sim_time"])
@@ -94,13 +96,13 @@ def run_sim(components, settings):
             node_2_voltage = voltage(components[i]["nodes"][1], x, node_index)
             if components[i]["type"] == "C":
                 v_now = node_1_voltage - node_2_voltage
-                g = 2 * components[i]["value"] / dt
-                components[i]["i_prev"] = g * (v_now - components[i]["v_prev"]) - components[i]["i_prev"]
-                components[i]["v_prev"] = v_now
+                q_now = components[i]["value"] * v_now
+                components[i]["i_prev"] = 2 * (q_now - components[i]["q_prev"]) / dt - components[i]["i_prev"]
+                components[i]["q_prev"] = q_now
             elif components[i]["type"] == "L":
                 v_now = node_1_voltage - node_2_voltage
-                g = dt / (2 * components[i]["value"])
-                components[i]["i_prev"] = components[i]["i_prev"] + g * (v_now + components[i]["v_prev"])
+                components[i]["phi_prev"] = components[i]["phi_prev"] + dt / 2 * (v_now + components[i]["v_prev"])
+                components[i]["i_prev"] = components[i]["phi_prev"] / components[i]["value"]
                 components[i]["v_prev"] = v_now
         times.append(t)
         for i in range(len(settings["outputs"])):
