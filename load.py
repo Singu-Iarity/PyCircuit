@@ -245,9 +245,9 @@ def validate(components, settings):
     if settings["output_type"] not in ["plot", "value", "both"]:
         raise ValueError(f"@output_type must be plot, value or both, not '{settings['output_type']}'")
     if settings["time_step"] == "auto":
-        if settings["sim_time"] <= 0:
+        if settings["sim_time"] != "auto" and settings["sim_time"] <= 0:
             raise ValueError("@sim_time must be greater than 0")
-    elif settings["time_step"] <= 0 or settings["sim_time"] < settings["time_step"]:
+    elif settings["time_step"] <= 0 or (settings["sim_time"] != "auto" and settings["sim_time"] < settings["time_step"]):
         raise ValueError("@time_step must be greater than 0, and @sim_time at least as long as @time_step")
     if "accuracy" in settings and not 0 < settings["accuracy"] < 1:
         raise ValueError("@accuracy must be between 0 and 1, for example 1e-6")
@@ -323,10 +323,13 @@ def validate_checks(expect, settings):
         if check["tolerance"] < 0:
             raise ValueError(f"{where}: @tolerance can't be negative")
         if check["at"] is not None:
+            latest = settings["sim_time"]
+            if latest == "auto":
+                latest = float("inf")       # the run carries on at least until the last @at
             if settings["time_step"] == "auto":
-                if check["at"] <= 0 or check["at"] > settings["sim_time"]:
+                if check["at"] <= 0 or check["at"] > latest:
                     raise ValueError(f"{where}: @at must be after 0 and no later than @sim_time")
-            elif check["at"] < settings["time_step"] or check["at"] > settings["sim_time"]:
+            elif check["at"] < settings["time_step"] or check["at"] > latest:
                 raise ValueError(f"{where}: @at must be between @time_step and @sim_time")
             settings["check_times"].append(check["at"])     # with @time_step: auto, the solver lands exactly on these
         warning = check_tolerance(check)
@@ -393,8 +396,8 @@ def parse_lines(lines: list, final=True):
                 sim_var = line_list[0][1:]
                 if sim_var == "y_axis":
                     sim_var = "output"
-                if sim_var == "time_step" and line_list[1].lower() == "auto":
-                    settings["time_step"] = "auto"
+                if sim_var in ["time_step", "sim_time"] and line_list[1].lower() == "auto":
+                    settings[sim_var] = "auto"
                 elif sim_var in ["time_step", "sim_time", "max_value", "accuracy", "max_step"]:
                     settings[sim_var] = parse_value(line_list[1])
                 elif sim_var == "x_axis":

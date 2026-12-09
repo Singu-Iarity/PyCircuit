@@ -1,6 +1,8 @@
 from components import resistor, capacitor, inductor, diode, mosfet, voltage_source, current_source
 from output import format_value
 import numpy
+import math
+from fractions import Fraction
 from frequency import frequency_series
 from variables import run_expression
 
@@ -236,6 +238,78 @@ def find_runaway(x, signal_now, components, node_index, limit):
             return f"${name} reached {signal_now[name]:g}, past the limit of {limit:g} (@max_value)"
     return None
 
+SETTLE = 1e-4               # @sim_time: auto stops once every value changes by less than this fraction of its size
+MAX_SETTLE_STEPS = 200000   # ...or gives up after this many steps (a circuit that oscillates by itself never settles)
+
+def repeat_period(components, signals):
+    # how often the circuit's drive repeats: None if nothing repeats (only DC sources), otherwise
+    # the shortest time after which every SIN is back where it started. A drive that never repeats is an error.
+    for name in signals:
+        if "code" in signals[name] and "_t" in signals[name]["code"].co_names:
+            raise ValueError(f"@sim_time: auto can't be used with $t (${name} uses it); set @sim_time yourself")
+    frequencies = []
+    for comp in components:
+        if "expr" in comp and "_t" in comp["expr"].co_names:
+            raise ValueError(f"@sim_time: auto can't be used with $t ({comp['name']} uses it); set @sim_time yourself")
+        if "arg_exprs" in comp:
+            raise ValueError(f"@sim_time: auto can't be used with signals inside {comp['name']}'s source; set @sim_time yourself")
+        if comp["type"] in ["V", "I"] and comp["source"] == "SWEEP":
+            raise ValueError(f"@sim_time: auto can't be used with a SWEEP ({comp['name']}), which never settles; set @sim_time yourself")
+        if comp["type"] in ["V", "I"] and comp["source"] == "SIN" and comp["args"][2] != 0:
+            frequencies.append(Fraction(abs(comp["args"][2])).limit_denominator(1000000))
+    if len(frequencies) == 0:
+        return None
+    common = frequencies[0]             # the biggest frequency that every frequency is a whole multiple of
+    for f in frequencies[1:]:
+        common = Fraction(math.gcd(common.numerator * f.denominator, f.numerator * common.denominator), common.denominator * f.denominator)
+    period = float(1 / common)
+    if period > 100 / float(min(frequencies)):
+        raise ValueError("@sim_time: auto needs the SIN frequencies to line up again within 100 cycles of the slowest; set @sim_time yourself")
+    return period
+
+def time_scale(settings):
+    # a rough length for the run, used to size the first tiny steps
+    if settings["sim_time"] != "auto":
+        return settings["sim_time"]
+    if settings["period"] is not None:
+        return settings["period"]
+    return 1e-3
+
+def new_watch(settings, x):
+    return {"period": settings["period"], "scale": numpy.abs(x), "min_end": max(settings.get("check_times", []) + [0.0]),
+            "start": None, "low": None, "high": None, "quiet": 0, "cycle": 1, "t_prev": 0.0, "x_prev": x}
+
+def next_mark(watch):
+    return watch["cycle"] * watch["period"]
+
+def quiet_windows(watch, t, x):
+    if watch["start"] is None:
+        watch["start"], watch["low"], watch["high"] = t, x.copy(), x.copy()
+    watch["low"] = numpy.minimum(watch["low"], x)
+    watch["high"] = numpy.maximum(watch["high"], x)
+    if t < 1.5 * watch["start"]:
+        return False
+    if numpy.all(watch["high"] - watch["low"] <= SETTLE * watch["scale"] + 1e-12):
+        watch["quiet"] += 1
+    else:
+        watch["quiet"] = 0
+    watch["start"], watch["low"], watch["high"] = t, x.copy(), x.copy()
+    return watch["quiet"] >= 2
+
+def settled(watch, t, x):
+    watch["scale"] = numpy.maximum(watch["scale"], numpy.abs(x))
+    if watch["period"] is None:
+        done = quiet_windows(watch, t, x)
+    else:
+        done = False
+        while t >= next_mark(watch) * (1 - 1e-12):
+            fraction = (next_mark(watch) - watch["t_prev"]) / (t - watch["t_prev"])
+            mark = watch["x_prev"] + (x - watch["x_prev"]) * fraction
+            done = quiet_windows(watch, next_mark(watch), mark)
+            watch["cycle"] += 1
+        watch["t_prev"], watch["x_prev"] = t, x
+    return done and t >= watch["min_end"]
+
 def record(settings, values, components, x, node_index, signal_now):
     for i in range(len(settings["outputs"])):
         output = settings["outputs"][i]
@@ -248,9 +322,14 @@ def record(settings, values, components, x, node_index, signal_now):
 
 def run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit):
     dt = settings["time_step"]
-    steps = round(settings["sim_time"] / dt)
-    if steps < 1:
-        raise ValueError(f"sim_time ({settings['sim_time']:g} s) must be longer than time_step {format_value(dt, "s")} ({dt:.3g} s)")
+    watch = None
+    if settings["sim_time"] == "auto":
+        watch = new_watch(settings, numpy.array(x))
+        steps = MAX_SETTLE_STEPS
+    else:
+        steps = round(settings["sim_time"] / dt)
+        if steps < 1:
+            raise ValueError(f"sim_time ({settings['sim_time']:g} s) must be longer than time_step {format_value(dt, "s")} ({dt:.3g} s)")
     for step in range(1, steps + 1):
         t = step * dt
         try:
@@ -261,29 +340,51 @@ def run_fixed(components, signals, controls, node_index, N, x, settings, times, 
                 raise SimulationStopped(problem)
         except SimulationStopped as error:
             settings["stopped"] = f"the simulation stopped at {format_value(t, 's')}: {error}"
-            break
+            return
         times.append(t)
         record(settings, values, components, x, node_index, signal_now)
+        if watch is not None and settled(watch, t, numpy.array(x)):
+            return
+    if watch is not None:
+        settings["stopped"] = f"the simulation stopped at {format_value(t, 's')}: it didn't settle within {MAX_SETTLE_STEPS} steps (it may oscillate by itself), so set @sim_time yourself"
 
 def run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit):
     sim_time = settings["sim_time"]
     accuracy = settings.get("accuracy", DEFAULT_ACCURACY)
-    longest = settings.get("max_step", sim_time / MIN_POINTS)      # no step is longer than this
-    stops = sorted(settings.get("check_times", []) + [sim_time])   # times the steps must land on exactly
     x = numpy.array(x)
-    history = [(0.0, x)]                # the last three accepted (t, x), for predict
-    scale = numpy.abs(x)                # the biggest size each value has reached so far
-    h = min(sim_time * 1e-9, longest)   # start tiny, so a fast start is caught; it grows quickly
+    watch = None
+    stops = settings.get("check_times", [])
+    if sim_time == "auto":
+        watch = new_watch(settings, x)
+        if settings["period"] is not None:
+            longest = settings.get("max_step", settings["period"] / 20)
+        else:
+            longest = settings.get("max_step", None)
+    else:
+        longest = settings.get("max_step", sim_time / MIN_POINTS)
+        stops = stops + [sim_time]
+    history = [(0.0, x)]
+    scale = numpy.abs(x)
+    shortest = time_scale(settings) * 1e-15
+    h = time_scale(settings) * 1e-9
+    if longest is not None:
+        h = min(h, longest)
     t = 0.0
     t_new = 0.0
     try:
-        while t < sim_time:
-            stop = next(s for s in stops if s > t)
+        while watch is not None or t < sim_time:
+            upcoming = [s for s in stops if s > t]
+            if watch is not None and watch["period"] is not None:
+                upcoming.append(next_mark(watch))
+            if len(upcoming) > 0:
+                stop = min(upcoming)
+            else:
+                stop = math.inf
             remaining = stop - t
             if remaining <= h:
                 h_try = remaining
             elif remaining < 2 * h:
-                h_try = remaining / 2       # two even steps instead of a normal one and a sliver
+                h_try = remaining / 2
             else:
                 h_try = h
             if h_try == remaining:
@@ -294,16 +395,16 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
                 x_new = numpy.array(solve_step(components, signals, controls, node_index, N, x, h_try, t_new, sim_time))
             except (NoConvergence, ValueError, numpy.linalg.LinAlgError) as error:
                 h = h_try / 4
-                if h < sim_time * 1e-15:
+                if h < shortest:
                     raise SimulationStopped(f"{error}, even with a step of {format_value(h_try, 's')}")
                 continue
             if len(history) == 3:
                 ratio = error_ratio(x_new, predict(history, t_new), history, t_new, numpy.maximum(scale, numpy.abs(x_new)), accuracy)
             else:
-                ratio = 0.0                 # the first two steps have nothing to compare against
+                ratio = 0.0
             if ratio > 1:
-                h = h_try * max(0.2, 0.9 * ratio ** (-1 / 3))      # too much error: try again, shorter
-                if h < sim_time * 1e-15:
+                h = h_try * max(0.2, 0.9 * ratio ** (-1 / 3))
+                if h < shortest:
                     raise SimulationStopped("the steps had to get too small to keep the error down")
                 continue
             update_states(components, x_new, node_index, h_try)
@@ -321,7 +422,16 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
                 growth = MAX_GROWTH
             else:
                 growth = min(MAX_GROWTH, 0.9 * ratio ** (-1 / 3))
-            h = min(max(h_try * growth, h), longest)
+            if watch is not None:
+                if settled(watch, t, x):
+                    return
+                if len(times) >= MAX_SETTLE_STEPS:
+                    raise SimulationStopped(f"it didn't settle within {MAX_SETTLE_STEPS} steps (it may oscillate by itself), so set @sim_time yourself")
+            h = max(h_try * growth, h)
+            if longest is not None:
+                h = min(h, longest)
+            else:
+                h = min(h, max(t / 10, h_try))
     except SimulationStopped as error:
         settings["stopped"] = f"the simulation stopped at {format_value(t_new, 's')}: {error}"
 
@@ -363,8 +473,10 @@ def run_sim(components, settings):
         if "expr" in comp or "arg_exprs" in comp:
             controls = find_controls(signals, components, node_index)
     limit = settings.get("max_value", 1e9)
+    if settings["sim_time"] == "auto":
+        settings["period"] = repeat_period(components, signals)
     if dt == "auto":
-        start_dt = settings["sim_time"] * 1e-6
+        start_dt = time_scale(settings) * 1e-6
     else:
         start_dt = dt
     try:

@@ -1,0 +1,27 @@
+* @sim_time: auto: runs until the circuit settles
+* The 1 kHz sine makes the circuit repeat every 1 ms, so the run stops on a whole cycle once
+* three cycles in a row match: V(in) = sin(whole cycles) = 0 at the end.
+* out: 1 kHz into RC (tau = 1 ms). Settled, at a cycle's end it sits at -wRC / (1 + (wRC)^2) = -0.155223 V
+* dc: 10 V charging an RC (tau = 1 ms), settled at 10 V
+#circuit
+V1, in, 0, SIN(0 1 1k)
+R1, in, out, 1k
+C1, out, 0, 1u
+V2, a, 0, DC 10
+R2, a, dc, 1k
+C2, dc, 0, 1u
+#sim
+@time_step: auto
+@sim_time: auto
+@output_type: value
+@output: voltage, out
+#expect
+@check: voltage, in
+@value: 0
+@tolerance: 1n
+@check: voltage, out
+@value: -0.155223
+@tolerance: 0.01%
+@check: voltage, dc
+@value: 10
+@tolerance: 0.01%
