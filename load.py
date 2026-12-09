@@ -81,6 +81,40 @@ def split_fields(line):
             fields[-1] += char
     return [field.strip() for field in fields]
 
+DIODE_DEFAULTS = (2.52e-9, 1.752)      # Is and n of a 1N4148, a common small diode
+
+def parse_diode(name, nodes, spec, i):
+    if "$" in spec:
+        raise ValueError(f"Line {i + 1}: a diode's settings can't use signal variables")
+    if "(" in spec:
+        if not spec.endswith(")"):
+            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
+        model = spec[:spec.index("(")].strip().upper()
+        args = [parse_value(a) for a in split_args(spec[spec.index("(") + 1:-1])]
+    else:
+        model = spec.strip().upper()
+        args = []
+    Is, n = DIODE_DEFAULTS
+    bv = None
+    if model == "DIODE":
+        if len(args) not in [0, 2]:
+            raise ValueError(f"Line {i + 1}: DIODE takes no settings, or (Is n) like DIODE(1n 1.8)")
+        if len(args) == 2:
+            Is, n = args
+    elif model == "ZENER":
+        if len(args) not in [1, 3]:
+            raise ValueError(f"Line {i + 1}: ZENER needs (breakdown voltage), or (breakdown Is n) like ZENER(5.1 1n 1.8)")
+        bv = args[0]
+        if len(args) == 3:
+            Is, n = args[1], args[2]
+        if bv <= 0:
+            raise ValueError(f"Line {i + 1}: a ZENER's breakdown voltage must be greater than 0")
+    else:
+        raise ValueError(f"Line {i + 1}: '{spec}' isn't a diode type (DIODE or ZENER)")
+    if Is <= 0 or n <= 0:
+        raise ValueError(f"Line {i + 1}: a diode's Is and n must be greater than 0")
+    return {"name": name, "type": "D", "nodes": nodes, "Is": Is, "n": n, "bv": bv, "ibv": 1e-3, "line": i}
+
 def parse_component(line, i):
     values = split_fields(line)
     if len(values) != 4:
@@ -90,8 +124,10 @@ def parse_component(line, i):
     nodes = values[1:3]
     if "gnd" in nodes:
         nodes[nodes.index("gnd")] = "0"
-    if component_type not in ["R", "C", "L", "V", "I"]:
-        raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V or I, or X for a subcircuit)")
+    if component_type not in ["R", "C", "L", "V", "I", "D"]:
+        raise ValueError(f"Line {i + 1}: '{name}' starts with '{component_type}', which isn't a component type (R, C, L, V, I or D, or X for a subcircuit)")
+    if component_type == "D":
+        return parse_diode(name, nodes, values[3], i)
     if "$" in values[3] and not ("(" in values[3] and not values[3].startswith("{")):
         comp = {"name": name, "type": component_type, "nodes": nodes, "value": 0.0, "expr": read_expression(values[3], i), "line": i}
         if component_type in ["V", "I"]:

@@ -1,0 +1,36 @@
+* Built-in diodes, checked against exact answers (worked out by bisection of the diode equation)
+* fwd:    5 V through 1k into a DIODE (Is = 2.52n, n = 1.752): V(fwd) = 0.650787 V
+* zener:  12 V through 1k into ZENER(5.1) (cathode at zener): V(zener) = 5.186953 V
+* bridge: full-wave rectifier, so the ripple is at twice the 50 Hz source: 100 Hz
+#circuit
+V1, a, 0, DC 5
+R1, a, fwd, 1k
+D1, fwd, 0, DIODE
+V2, b, 0, DC 12
+R2, b, zener, 1k
+DZ1, 0, zener, ZENER(5.1)
+V3, p, q, SIN(0 10 50)
+DB1, p, out, DIODE
+DB2, q, out, DIODE
+DB3, 0, p, DIODE
+DB4, 0, q, DIODE
+Rload, out, 0, 1k
+C1, out, 0, 100u
+#sim
+@time_step: auto
+@accuracy: 1e-4
+@sim_time: 100ms
+@output_type: value
+@output: voltage, fwd
+@output: voltage, zener
+@output: frequency, voltage, out
+#expect
+@check: voltage, fwd
+@value: 0.650787
+@tolerance: 0.001%
+@check: voltage, zener
+@value: 5.186953
+@tolerance: 0.001%
+@check: frequency, voltage, out
+@value: 100
+@tolerance: 0.1%

@@ -1,4 +1,4 @@
-from components import resistor, capacitor, inductor, voltage_source, current_source
+from components import resistor, capacitor, inductor, diode, voltage_source, current_source
 from output import format_value
 import numpy
 from frequency import frequency_series
@@ -26,7 +26,7 @@ def index_sources(components, node_index):
             next_number += 1
     return next_number
 
-def build_matrix(components, node_index, N, dt, t, sim_time):
+def build_matrix(components, node_index, N, dt, t, sim_time, x=None):
     # A = [[0] * N for _ in range(N)]
     A = numpy.zeros((N, N)) # This uses numpy to acheive the same result as the line above, but at a 2-5x faster rate. comment this line and uncomment the one above to return back to the original matrix creation
     b = [0] * N
@@ -41,6 +41,8 @@ def build_matrix(components, node_index, N, dt, t, sim_time):
             inductor.stamp(A, b, components[i], node_index, dt)
         elif components[i]["type"] == "I":
             current_source.stamp(A, b, components[i], node_index, t, dt, sim_time)
+        elif components[i]["type"] == "D":
+            diode.stamp(A, b, components[i], node_index, x)     # straight-line stand-in at the guess x
     return A, b
 
 def initial_state(components, signals, controls, node_index, N, dt, sim_time):
@@ -129,10 +131,9 @@ def find_controls(signals, components, node_index):
     return sorted(set(controls))
 
 def residual(components, signals, node_index, N, x, dt, t, sim_time):
-    # how far x is from balancing the circuit equations, with $ values worked out from x itself
     signal_now = compute_signals(signals, components, x, node_index, t, dt)
     update_values(components, signal_now, t)
-    A, b = build_matrix(components, node_index, N, dt, t, sim_time)
+    A, b = build_matrix(components, node_index, N, dt, t, sim_time, x)
     return A, A @ x - numpy.array(b), signal_now
 
 def newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, sim_time):
@@ -345,7 +346,6 @@ def run_sim(components, settings):
     signal_now = {}
     for name in signals:
         if "code" in signals[name]:
-            # (fixed by Claude) an expression signal is worked out from the ones above it, not just set to 0
             try:
                 signal_now[name] = run_expression(signals[name]["code"], signal_now)
             except Exception as error:
@@ -354,6 +354,9 @@ def run_sim(components, settings):
             signal_now[name] = 0.0
     update_values(components, signal_now, 0)
     controls = None
+    for comp in components:
+        if comp["type"] == "D":
+            controls = []
     for comp in components:
         if "expr" in comp or "arg_exprs" in comp:
             controls = find_controls(signals, components, node_index)
@@ -416,6 +419,9 @@ def get_output(output, components, x, node_index, dt=None):
             return comp["i_prev"]
         if comp["type"] == "I":
             return comp["i_now"]
+        if comp["type"] == "D":
+            v = voltage(comp["nodes"][0], x, node_index) - voltage(comp["nodes"][1], x, node_index)
+            return diode.current(comp, v)[0]
         else:
             raise ValueError(f"No component of type '{comp['type']}'")
     else:
