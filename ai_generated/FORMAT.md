@@ -129,6 +129,8 @@ Arguments inside `SIN(...)` and `SWEEP(...)` are separated by **spaces**, not co
 - `SIN` takes 3 or 4 arguments. A missing phase is 0.
 - `SWEEP` takes exactly 4 arguments.
 - The frequency of a `SWEEP` changes linearly, so the angle inside `sin` is the *integral* of the frequency. Using `sin(2*pi*f(t)*t)` instead would sweep to about `2*f_max - f_min`, not `f_max`.
+- **How the angle is worked out:** the source keeps a running total of its angle, adding `2*pi * (f_prev + f_now)/2 * dt` each step (the average frequency over the step, times the step). For a fixed `SIN` frequency or a `SWEEP` this is exact, so it matches the formulas in the table. It also keeps the wave smooth when the frequency comes from a signal (section 6b).
+- **Arguments can be expressions or signals:** `SIN(0 1 {1k + 1k * $Vc})`, `SIN(0 {0.5 + 0.5 * $Vm} 10k)`. Spaces inside `{ }` don't split the argument.
 - Pick `@time_step` so there are at least 50-100 steps per cycle of the highest frequency, or the wave comes out jagged and too small. For 10 kHz that means `1us` or smaller.
 
 ## 6. Numbers, prefixes, and units
@@ -182,7 +184,8 @@ There are two kinds, and the program tells them apart by what's on the right sid
 - **Signals** can only be used where a changing value makes sense:
   - **Component values** (section 6b): `Rtop, in, out, {100 + 1k * $Vo}`.
   - **`@output`, `@y_axis`, `@x_axis` and `@check`**, written as just the name: `@output: $P`, `@check: $P`, `@output: frequency, $P`. The label is the name (`$P`), with no unit, because the program can't know what unit V × A should have. Use `@ylabel` to add one.
-  - Anywhere else (`@time_step`, `@value`, inside `SIN(...)`) is an error.
+  - **Inside `SIN(...)` and `SWEEP(...)`**, as any argument: `SIN(0 1 {1k + 1k * $Vc})` (section 6b).
+  - Anywhere else (`@time_step`, `@value`, `@at`) is an error.
 - `$name = frequency, ...` isn't supported yet. Use `@output: frequency, ...` instead.
 
 **How signals are worked out:** each time step, after the circuit is solved, the signals are worked out in the order they were defined, so a signal can use any signal above it. Before the first step they get their values at t = 0.
@@ -200,20 +203,29 @@ Rbot, out, 0, 1k
 C1, out, 0, 1u
 ```
 
-- **Which components:** R, C and L values, and DC `V` / `I` sources (`V2, a, 0, {2 * $Vin}` or `DC {2 * $Vin}`). Not inside `SIN(...)` or `SWEEP(...)`.
-- **One step behind:** at each time step, the value is worked out from the **previous** step's signals. With a capacitor or inductor smoothing things out (as above), this has no visible effect. In a circuit made only of resistors, strong feedback can make the result bounce from step to step before it settles. For example, the circuit above without `C1` goes 0.98 → 4.80 → 1.69 → 3.58 V … before settling at 2.659751 V.
+- **Which components:** R, C and L values, DC `V` / `I` sources (`V2, a, 0, {2 * $Vin}` or `DC {2 * $Vin}`), and any argument of `SIN(...)` / `SWEEP(...)` (`Vosc, out, 0, SIN(0 1 {1k + 1k * $Vc})`, a voltage-controlled oscillator).
+- **Solved together with the circuit:** each step, the values and the circuit are solved *at the same time* (Newton-Raphson), so the value and the signals it reads always agree. The circuit above without `C1` gives exactly 2.659751 V from the very first step. Strong feedback (gain of 100 000 or more) works too.
+- **How it works:** the program guesses the answer (the previous step's), works out the `$` values from that guess, measures how far off the circuit equations are and how that changes when each signal is nudged, then corrects the guess. This repeats until the correction is below about one part in a billion, which normally takes 2 to 5 passes. If a correction would make a value invalid (like a resistor going below 0), it takes half the correction instead.
+- **Step splitting:** if a step still won't settle after 50 passes, it is tried as two half steps, then quarter steps and so on, down to 1/1024 of `@time_step`. If even that fails, the run stops early (below).
+- **Only when needed:** circuits with no `$` component values skip all of this and solve exactly as before, with the same speed and numbers.
+- **First guess is all zeros:** at t = 0 the first guess sets every signal to 0, so an expression must be valid there. `{1 / $V}` fails at the start; `{1 / (1m + abs($V))}` works.
+- **Runaway detector:** after each step, if any node voltage, source current or signal is `nan`, infinite, or bigger than `@max_value` (default `1e9`), the run stops early. So does a step that can't be solved even when split. When a run stops early:
+  - It prints `Warning: the simulation stopped at <time>: <reason>. The results below are up to that point.`
+  - Results, plots and the CSV cover everything up to the step before it stopped.
+  - The `#expect` checks are skipped (and `run_tests.py` reports `ERROR`).
 - **Changing C and L are handled correctly:** capacitors track their charge (q = C·v) and inductors their flux (φ = L·i), so a changing value moves charge the way a real one would.
 - **Must stay above 0:** if an R, C or L value works out to 0 or less (or to `nan`), the run stops with a message such as `at 1 us, R2's value became -500, but it has to stay above 0`. An expression that can't be worked out (like dividing by zero) stops the run the same way.
 
 ## 7. `#sim`: settings
 
-Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 1)`).
+Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 1)`). A setting written without a colon (`@time_step = 1us`) is an error.
 
 | Setting | Required? | Value | Example |
 |---|---|---|---|
 | `@time_step` | yes | Time value (section 6) | `@time_step: 10us` |
 | `@sim_time` | yes | Time value, at least as long as `time_step` (which must be greater than 0) | `@sim_time: 20ms` |
 | `@output_type` | yes | `value`, `plot`, or `both` | `@output_type: value` |
+| `@max_value` | no | The runaway limit (section 6b): the run stops early if any voltage, current or signal grows past this. Default `1e9` | `@max_value: 1k` |
 | `@output` (or `@y_axis`) | yes, can repeat | What to measure (below). `@y_axis` is another name for `@output` and works exactly the same; it can read better next to `@x_axis` on an X-Y graph. | `@output: current, R1` |
 | `@plot_file` **(planned)** | no | Path of the `.png` to save. Default: `<input name>.png` | `@plot_file: rc.png` |
 | `@results_file` **(planned)** | no | Path of the results file. Default: `<input name>_results.csv` | `@results_file: out.csv` |
@@ -360,7 +372,8 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - A bad `#subcircuit` header (no name, no ports, defined twice, or ground used as a port), or an `X` line inside a subcircuit
 - An unknown setting in `#expect`
 - A bad `$` line, a variable used before it is defined, or an expression that can't be read or worked out
-- A signal variable used somewhere other than a component value, `@output`, `@y_axis`, `@x_axis` or `@check`, or inside `SIN(...)` / `SWEEP(...)`
+- A signal variable used somewhere other than a component value (including inside `SIN(...)` / `SWEEP(...)`), `@output`, `@y_axis`, `@x_axis` or `@check`
+- A setting line (starting with `@`) with no colon
 
 **Checked once the whole input is in:**
 
@@ -377,7 +390,9 @@ All of these stop the program with a message instead of a crash. Errors about a 
 **Found while solving:**
 
 - A circuit that can't be solved (a "singular matrix"), usually because part of it has no path to ground, a node is fed only by current sources, or a loop is made only of voltage sources
-- A component value from a signal that goes to 0 or below, or a signal or component expression that can't be worked out (section 6b)
+- A component value from a signal that goes to 0 or below, or a signal or component expression that can't be worked out (section 6b). Newton first tries smaller corrections and split steps; only if those fail does the run stop early, keeping the results so far
+- Feedback that can't be solved at t = 0 (an error, since there are no results yet)
+- A value growing past `@max_value`, or becoming `nan` or infinite (the run stops early, section 6b)
 
 Unknown `@` settings are stored and ignored, not reported.
 
@@ -560,6 +575,10 @@ Check: the power V²/R peaks at 10²/100 = 1 W, and its frequency is 2 kHz, doub
 ### Voltage-controlled resistor (`tests/controlled_resistor_test.pycir`)
 
 The circuit from section 6b. It settles where V = 10 · 1k / (1k + 100 + 1k·V), which gives 1000V² + 1100V − 10000 = 0, so V = 2.659751 V.
+
+### Voltage-controlled oscillator (`tests/vco_test.pycir`)
+
+A `SIN` whose frequency follows a charging capacitor's voltage, so the wave glides from 1 kHz up to 2 kHz. The expected values come from the exact formula (the integral of the frequency) and are checked to within 1 µV, so any mistake in the running angle shows up.
 
 ### SWEEP with combined and X-Y graphs
 
