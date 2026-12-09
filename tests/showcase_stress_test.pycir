@@ -1,0 +1,135 @@
+* SHOWCASE / MINI STRESS TEST: four independent sub-circuits, 5 sources, 82 components
+*
+* 1) RESONATOR BANK: one SWEEP (500 Hz -> 15 kHz over 30 ms) drives three band-pass
+*    filters (series R, then L || C to ground), tuned to 2 kHz, 5 kHz and 12 kHz, Q ~ 4.
+*    Each one lights up as the sweep passes its frequency: ~3.1 ms, ~9.3 ms, ~23.8 ms.
+* 2) LC LADDER LOW-PASS: the same sweep goes through a 20-section L-C ladder
+*    (2 mH + 0.1 ohm loss + 0.8 uF per section, Z0 = 50 ohm, 50 ohm at both ends).
+*    Passband output is ~0.5 V; it cuts off around 8 kHz (t ~ 16 ms). After that the
+*    output is leftover ringing: the sweep excites the ladder's own resonances near
+*    the cutoff, and their beating shows up as slowly fading bursts. These are real
+*    circuit behaviour: a 4x smaller time step gives the same bursts.
+* 3) LISSAJOUS: 3 kHz and 2 kHz sines, each through an RC low-pass.
+*    Plotting one against the other draws a 3:2 Lissajous figure.
+* 4) DRIVEN TANK: a SIN current source (10 mA, 4 kHz) drives a parallel RLC tuned to
+*    ~4 kHz. The amplitude rings up over a few ms to I*R = 5 V (inductor current
+*    5 V / (2*pi*4k*1.583m) = ~0.126 A), so voltage vs inductor current spirals
+*    outward into an ellipse.
+#circuit
+* --- 1) resonator bank ---
+Vsw, in, 0, SWEEP(-1 1 500 15k)
+Rb1, in, bp2k, 330
+Lb1, bp2k, 0, 6.33m
+Cb1, bp2k, 0, 1u
+Rb2, in, bp5k, 130
+Lb2, bp5k, 0, 1.013m
+Cb2, bp5k, 0, 1u
+Rb3, in, bp12k, 56
+Lb3, bp12k, 0, 0.176m
+Cb3, bp12k, 0, 1u
+* --- 2) LC ladder low-pass ---
+Rsrc, in, lad0, 50
+Llad1, lad0, lm1, 2m
+Rlad1, lm1, lad1, 0.1
+Clad1, lad1, 0, 0.8u
+Llad2, lad1, lm2, 2m
+Rlad2, lm2, lad2, 0.1
+Clad2, lad2, 0, 0.8u
+Llad3, lad2, lm3, 2m
+Rlad3, lm3, lad3, 0.1
+Clad3, lad3, 0, 0.8u
+Llad4, lad3, lm4, 2m
+Rlad4, lm4, lad4, 0.1
+Clad4, lad4, 0, 0.8u
+Llad5, lad4, lm5, 2m
+Rlad5, lm5, lad5, 0.1
+Clad5, lad5, 0, 0.8u
+Llad6, lad5, lm6, 2m
+Rlad6, lm6, lad6, 0.1
+Clad6, lad6, 0, 0.8u
+Llad7, lad6, lm7, 2m
+Rlad7, lm7, lad7, 0.1
+Clad7, lad7, 0, 0.8u
+Llad8, lad7, lm8, 2m
+Rlad8, lm8, lad8, 0.1
+Clad8, lad8, 0, 0.8u
+Llad9, lad8, lm9, 2m
+Rlad9, lm9, lad9, 0.1
+Clad9, lad9, 0, 0.8u
+Llad10, lad9, lm10, 2m
+Rlad10, lm10, lad10, 0.1
+Clad10, lad10, 0, 0.8u
+Llad11, lad10, lm11, 2m
+Rlad11, lm11, lad11, 0.1
+Clad11, lad11, 0, 0.8u
+Llad12, lad11, lm12, 2m
+Rlad12, lm12, lad12, 0.1
+Clad12, lad12, 0, 0.8u
+Llad13, lad12, lm13, 2m
+Rlad13, lm13, lad13, 0.1
+Clad13, lad13, 0, 0.8u
+Llad14, lad13, lm14, 2m
+Rlad14, lm14, lad14, 0.1
+Clad14, lad14, 0, 0.8u
+Llad15, lad14, lm15, 2m
+Rlad15, lm15, lad15, 0.1
+Clad15, lad15, 0, 0.8u
+Llad16, lad15, lm16, 2m
+Rlad16, lm16, lad16, 0.1
+Clad16, lad16, 0, 0.8u
+Llad17, lad16, lm17, 2m
+Rlad17, lm17, lad17, 0.1
+Clad17, lad17, 0, 0.8u
+Llad18, lad17, lm18, 2m
+Rlad18, lm18, lad18, 0.1
+Clad18, lad18, 0, 0.8u
+Llad19, lad18, lm19, 2m
+Rlad19, lm19, lad19, 0.1
+Clad19, lad19, 0, 0.8u
+Llad20, lad19, lm20, 2m
+Rlad20, lm20, lad20, 0.1
+Clad20, lad20, 0, 0.8u
+Rterm, lad20, gnd, 50
+* --- 3) Lissajous pair ---
+Vx, sx, 0, SIN(0 1 3k)
+Rx, sx, lx, 1k
+Cx, lx, 0, 20n
+Vy, sy, 0, SIN(0 1 2k)
+Ry, sy, ly, 1k
+Cy, ly, 0, 20n
+* --- 4) current-driven tank ---
+Itank, 0, tank, SIN(0 10m 4k)
+Rtank, tank, 0, 500
+Ltank, tank, 0, 1.583m
+Ctank, tank, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 30ms
+@output_type: plot
+@plot: Resonator Bank
+@ylabel: Voltage (V)
+@ylim: -1.2, 1.2
+@output: voltage, bp2k
+@color: crimson
+@output: voltage, bp5k
+@color: gold
+@output: voltage, bp12k
+@color: deepskyblue
+@plot: 20-section LC ladder
+@ylabel: Voltage (V)
+@output: voltage, in
+@color: 0.75
+@output: voltage, lad20
+@color: darkviolet
+@plot: Current-driven tank
+@ylabel: Voltage (V)
+@output: voltage, tank
+@color: seagreen
+@plot: Lissajous 3:2
+@x_axis: voltage, lx
+@output: voltage, ly
+@color: magenta
+@plot: Tank spiral: voltage vs inductor current
+@x_axis: current, Ltank
+@output: voltage, tank
+@color: darkorange

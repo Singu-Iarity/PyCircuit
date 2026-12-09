@@ -1,0 +1,478 @@
+# PyCircuit Input Format (`.pycir`)
+
+> AI-generated reference (Claude). Describes the input file format for PyCircuit.
+> Items marked **(planned)** are reserved syntax for later stages and don't need to be supported yet.
+
+---
+
+## 1. General rules
+
+| Rule | Detail |
+|---|---|
+| One statement per line | Each line is a comment, a block header, a component, or a setting. |
+| Blank lines | Ignored. |
+| Whitespace | Strip every line (`line.strip()`) before processing. Spaces around commas don't matter. |
+| Separator | Fields are separated by **commas**. Split with `line.split(",")`, then strip each field. |
+| Case | Block names, setting names, and keywords (`DC`, `SIN`, `voltage`, `current`) are case-insensitive. Component names and node names are case-sensitive. **SI prefixes are case-sensitive** (see section 6). |
+
+## 2. Line types
+
+The first character of a stripped line determines its type:
+
+| First character | Meaning | Example |
+|---|---|---|
+| `*` | Comment. The whole line is ignored. | `* this is a note` |
+| `#` | Block header. Starts a new section. | `#circuit` |
+| `@` | Setting (`@name: value`). Only valid in `#sim` and `#expect`. | `@time_step: 10us` |
+| a letter | Component line. Only valid in `#circuit` and `#subcircuit`. | `R1, in, 1, 10` |
+
+Comments go on their own line only. There are no comments at the end of a line.
+
+## 3. Blocks
+
+| Block | Required? | Contains |
+|---|---|---|
+| `#subcircuit <NAME>, <port>, ...` | no, can repeat | A reusable group of components (section 4a) |
+| `#circuit` | yes | Component lines and subcircuit instances |
+| `#sim` | yes | Simulation and output settings |
+| `#expect` | no | The expected result, checked at the end of the run (section 8) |
+
+- Block headers have **no colon**: `#circuit`, not `#circuit:`.
+- Each block runs until the next block header or the end of the file. There is no end marker.
+- Any non-comment line before the first block header is an error.
+- The usual order is `#subcircuit` blocks (if any), then `#circuit`, `#sim` and `#expect`. A subcircuit may also be defined after the `#circuit` block that uses it.
+
+## 4. `#circuit`: components
+
+```
+<name>, <node+>, <node->, <value>
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique component name. **The first letter sets the type** (table below). Example: `R1`, `Rload`, `C2`. |
+| `node+` | First node. For sources, this is the **positive** terminal. |
+| `node-` | Second node. For sources, this is the **negative** terminal. |
+| `value` | Component value (section 6). For sources, a source spec (section 5). |
+
+### Component types
+
+| Letter | Type | Value unit | Example |
+|---|---|---|---|
+| `R` | Resistor | ohms | `R1, in, 1, 10k` |
+| `C` | Capacitor | farads | `C1, 1, 0, 4.7u` |
+| `L` | Inductor | henries | `L1, 1, 2, 10m` |
+| `V` | Voltage source | volts | `V1, in, 0, DC 10` |
+| `I` | Current source | amps | `I1, 0, 1, DC 1m` |
+| `X` | Subcircuit instance (section 4a) | none | `X1, in, out, LOWPASS` |
+
+- Any other first letter is an error.
+- Resistors, capacitors and inductors need a value **greater than 0**. Sources may be 0 or negative.
+
+### Nodes
+
+- A node name is any text without commas: `in`, `out`, `1`, `n_mid`.
+- **`0` is ground** (0 V reference). `gnd` is accepted as another name for `0`.
+- Every circuit must use ground at least once.
+- There is no separate node list. Nodes are collected from the component lines.
+- Every part of the circuit needs a path back to ground. A group of parts connected to nothing else (for example `R2, x, y, 1k` on its own) can't be solved, and the program stops with a "can't be solved" message after loading.
+
+### Current direction
+
+For `current, X` outputs, positive current flows **into `node+`, through the component, and out of `node-`**.
+
+Sources are the exceptions:
+
+| Component | Positive current means | Example |
+|---|---|---|
+| `R`, `C`, `L` | Current flows into `node+`, through the component, and out of `node-` | `R1, a, b, 1k` with V(a) > V(b) reports a positive current |
+| `V` | Current flows **out of the + terminal** into the circuit, so a source that is supplying power reports a positive current | `V1, in, 0, DC 10` driving a load reports a positive current |
+| `I` | The source pulls current out of `node+` and **pushes it into `node-`** (the SPICE convention). The reported current is the source's own value. | `I1, 0, out, DC 1m` pushes 1 mA into `out` and reports `+1 mA` |
+
+## 4a. Subcircuits
+
+A subcircuit is a group of components you define once and reuse.
+
+```
+#subcircuit LOWPASS, in, out
+R1, in, mid, 1k
+C1, mid, 0, 1u
+R2, mid, out, 1k
+C2, out, 0, 1u
+#circuit
+V1, src, 0, DC 10
+X1, src, a, LOWPASS
+X2, a, b, LOWPASS
+```
+
+- **Defining one:** `#subcircuit <NAME>, <port>, <port>, ...`. The ports are the subcircuit's connection points. The lines below the header are ordinary component lines, up to the next block header.
+- **Using one:** in `#circuit`, write `X<name>, <node>, <node>, ..., <NAME>`. The nodes connect to the ports in order, so `X1, src, a, LOWPASS` connects `in` to `src` and `out` to `a`. The number of nodes must match the number of ports.
+- **Ground is shared:** `0` / `gnd` inside a subcircuit is the circuit's ground. It can't be a port.
+- **Names inside an instance** get the instance name in front: the parts of `X1` become `X1.R1`, `X1.C1` and so on, and its internal node `mid` becomes `X1.mid`. Use these names in `@output`, for example `@output: voltage, X1.mid` or `@output: current, X2.R2`.
+- Subcircuits can't contain `X` lines (no subcircuits inside subcircuits), and each name can only be defined once.
+
+## 5. Source specs (value field of `V` / `I`)
+
+Voltage and current sources take the same specs. For a `V` source the values are volts; for an `I` source they are amps.
+
+| Spec | Meaning | Example |
+|---|---|---|
+| `DC <v>` | Constant value | `DC 10` |
+| `<v>` | Same as `DC <v>` | `10` |
+| `SIN(<offset> <amplitude> <freq> [phase_deg])` | Sine wave: `offset + amplitude * sin(2*pi*freq*t + phase)` | `SIN(0 5 1k)` |
+| `SWEEP(<min> <max> <f_min> <f_max>)` | Sine wave swinging between `min` and `max` whose frequency moves linearly from `f_min` to `f_max` over `sim_time`: `offset + amplitude * sin(2*pi*(f_min*t + (f_max - f_min)*t^2 / (2*sim_time)))`, where `offset = (max + min)/2` and `amplitude = (max - min)/2` | `SWEEP(0 5 100 10k)` |
+
+Arguments inside `SIN(...)` and `SWEEP(...)` are separated by **spaces**, not commas, so splitting the line on commas doesn't break them apart. SI prefixes work inside the brackets: `SIN(0 5 1k)`.
+
+- The keyword is case-insensitive: `sin(...)`, `Sweep(...)` and `dc 5` all work.
+- `SIN` takes 3 or 4 arguments. A missing phase is 0.
+- `SWEEP` takes exactly 4 arguments.
+- The frequency of a `SWEEP` changes linearly, so the angle inside `sin` is the *integral* of the frequency. Using `sin(2*pi*f(t)*t)` instead would sweep to about `2*f_max - f_min`, not `f_max`.
+- Pick `@time_step` so there are at least 50-100 steps per cycle of the highest frequency, or the wave comes out jagged and too small. For 10 kHz that means `1us` or smaller.
+
+## 6. Numbers, prefixes, and units
+
+A value is: **number**, then an optional **SI prefix**, then an optional **unit**.
+
+```
+10      10k     4.7u    4.7uF    10us    20ms    1meg
+```
+
+### SI prefixes (case-sensitive)
+
+| Prefix | Multiplier | Prefix | Multiplier |
+|---|---|---|---|
+| `T` | 1e12 | `m` | 1e-3 |
+| `G` | 1e9 | `u` | 1e-6 |
+| `M` or `meg` | 1e6 | `n` | 1e-9 |
+| `k` | 1e3 | `p` | 1e-12 |
+| | | `f` | 1e-15 |
+
+`m` is milli and `M` is mega.
+
+### Units (optional, not checked against the component type)
+
+`V`, `A`, `ohm`, `F`, `H`, `s`, `Hz` (case-insensitive)
+
+Parsing order: if the whole value is a plain number (including e-notation like `1e-5`), use it directly. Otherwise read the number, then check for `meg` before single-letter prefixes, then treat anything left over as the unit. If the leftover text isn't in the list above, it's an error.
+
+`%` is not a unit here. It's only allowed in `@tolerance`, which checks for it separately.
+
+Watch out for `1f`: it means 1 femto, **not** 1 farad. Write farads as `1F` or `1`.
+
+## 7. `#sim`: settings
+
+Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 1)`).
+
+| Setting | Required? | Value | Example |
+|---|---|---|---|
+| `@time_step` | yes | Time value (section 6) | `@time_step: 10us` |
+| `@sim_time` | yes | Time value, at least as long as `time_step` (which must be greater than 0) | `@sim_time: 20ms` |
+| `@output_type` | yes | `value`, `plot`, or `both` | `@output_type: value` |
+| `@output` (or `@y_axis`) | yes, can repeat | What to measure (below). `@y_axis` is another name for `@output` and works exactly the same; it can read better next to `@x_axis` on an X-Y graph. | `@output: current, R1` |
+| `@plot_file` **(planned)** | no | Path of the `.png` to save. Default: `<input name>.png` | `@plot_file: rc.png` |
+| `@results_file` **(planned)** | no | Path of the results file. Default: `<input name>_results.csv` | `@results_file: out.csv` |
+
+Plot settings are in section 7a.
+
+### `@output` forms
+
+| Form | Meaning |
+|---|---|
+| `voltage, <node>` | Voltage at `node` relative to ground |
+| `voltage, <node_a>, <node_b>` | `V(node_a) - V(node_b)` |
+| `current, <component>` | Current through a component (direction in section 4) |
+| `frequency, <form>` | Frequency in Hz of any form above, e.g. `frequency, voltage, out` or `frequency, current, L1` (section 7b) |
+
+- The node or component an `@output` names must exist in the circuit. `gnd` works as a node name here too.
+- With `output_type: value`, the program reports the result at the **final** time step.
+- With `plot`, it plots the result over the whole simulation.
+- Every output is also written to `<input name>_results.csv`, with one row per time step.
+
+## 7a. Plot settings (`#sim`)
+
+These only change the graph. They go in the `#sim` block, mixed in with the `@output` lines, and **their order matters**.
+
+| Setting | Applies to | Value | Example |
+|---|---|---|---|
+| `@plot` | Starts a new graph | Title of the graph | `@plot: RLC voltages` |
+| `@x_axis` | The current `@plot` | An output form (section 7), used instead of time on the x-axis | `@x_axis: current, L1` |
+| `@ylabel` | The current `@plot` | Y-axis label text | `@ylabel: Voltage (V)` |
+| `@ylim` | The current `@plot` | `<min>, <max>`, smallest first | `@ylim: -3, 3` |
+| `@xlim` | Every graph that plots against time | `<min>, <max>`, smallest first | `@xlim: 5ms, 15ms` |
+| `@color` | The `@output` just above it | Any colour matplotlib accepts | `@color: tab:orange` |
+
+How the outputs are grouped into graphs:
+
+- Everything below about `@output` applies to `@y_axis` too, since it's the same setting.
+- An `@output` **before any `@plot`** gets a graph of its own, as in older files.
+- A `@plot` line starts a new graph. Every `@output` after it is drawn on that graph until the next `@plot`. Each line gets its own colour, and a legend is added when there is more than one line.
+- A graph with one line uses that output as its y-axis label, for example `V(out) [V]`. A graph with several lines has no y-axis label unless you give `@ylabel`.
+- Graphs that plot against time share one time axis, so `@xlim` is a single setting for all of them.
+- `@x_axis` makes the graph an X-Y plot, for example voltage against current. The x-axis quantity is recorded as an extra output, so it also shows up in the printed summary and the results CSV. `@xlim` does not apply to X-Y graphs; they always show the whole run.
+- `@ylabel`, `@ylim` and `@x_axis` must come after a `@plot` line, and `@color` must come after an `@output` line. Otherwise loading the file fails with an error.
+- `@color` accepts names (`red`), matplotlib's palette (`tab:blue`), hex (`#e07020`) and greys from `0` (black) to `1` (white). An `@output` without `@color` gets matplotlib's next automatic colour.
+- Range values take SI prefixes: `@ylim: -5m, 5m`.
+
+Example:
+
+```
+@output_type: plot
+@xlim: 7ms, 11ms
+@plot: Input vs capacitor voltage
+@ylabel: Voltage (V)
+@output: voltage, in
+@color: black
+@output: voltage, 2
+@color: tab:orange
+@plot: Capacitor voltage vs current
+@x_axis: current, L1
+@y_axis: voltage, 2
+```
+
+The last graph uses `@y_axis` instead of `@output`; either works.
+
+## 7b. Frequency outputs
+
+`frequency, <form>` measures how fast a voltage or current repeats. It works anywhere an output form does: `@output`, `@y_axis`, `@x_axis` and `@check`. Its label is like `f(V(out)) [Hz]`.
+
+How it is measured (in `frequency.py`, after the simulation finishes, since one time step alone can't show a frequency):
+
+- The signal's **average over the whole run** is its middle level. A new cycle starts each time the signal rises up through that level. The crossing time is found to a fraction of a time step by drawing a straight line between the two steps on either side.
+- One **period** is the time between two rising crossings in a row, and the frequency is `1 / period`.
+- **Hysteresis:** after a crossing, the signal has to drop more than 2% of its full swing (max − min) below the middle before the next crossing counts, so small wobbles at the middle level aren't counted as cycles.
+
+What the values look like:
+
+- Each time step shows the frequency of the **most recent complete cycle**, so a plot is a staircase that changes once per cycle. For a `SWEEP` it lags about one cycle behind the source.
+- It is **0** until the first full cycle has finished, and stays 0 for a signal that doesn't swing (DC).
+- `@value` can use `Hz` and SI prefixes: `@value: 5.03kHz`.
+- **Limitation:** a signal that dies away toward a level other than its average reads a little off near the end, because its crossings are measured at the wrong level. For example, the ringing current in `tests/frequency_test.pycir` settles at 0 A but averages 0.2 mA, and reads 5003 Hz instead of 5030 Hz. Measuring a voltage that settles near its average (like the capacitor's) avoids this.
+
+## 8. `#expect`: test results (optional)
+
+The block holds one or more **checks**. Each `@check` line starts a new check, and the `@at`, `@value` and `@tolerance` lines below it belong to that check, up to the next `@check`.
+
+| Setting | Required? | Value | Example |
+|---|---|---|---|
+| `@check` | no (see "old style" below) | What to check, in the same form as `@output` (section 7): the type, then the node(s) or component | `@check: current, X2.R2` |
+| `@at` | no (default: the final time step) | The time to check at. It must be between `@time_step` and `@sim_time`; the nearest time step is used. | `@at: 1ms` |
+| `@value` | yes, in every check | The expected result, in base units | `@value: 0.71429m` |
+| `@tolerance` | no (default `1%`) | Allowed error, relative (`1%`) or absolute (`1m`). Can't be negative. Applies to this check only. | `@tolerance: 0.1%` |
+
+```
+#expect
+@check: voltage, out
+@at: 1ms
+@value: 3.1606
+@tolerance: 0.1%
+@check: voltage, out
+@at: 2ms
+@value: 4.3233
+@check: current, C1
+@at: 1ms
+@value: 1.8394m
+@check: voltage, in, out
+@value: 0.25
+```
+
+- A check **passes** when `abs(computed - value) <= tolerance`. For a relative tolerance, the allowed error is `tolerance * abs(value)`.
+- **Several times:** to check one quantity at several times, repeat the `@check` with a different `@at` each time.
+- **Each check has its own tolerance.** Every check starts at the default 1%, so a `@tolerance` never carries over to the next check.
+- **Anything can be checked, not just `@output`s.** If what a `@check` names isn't already an `@output`, it is recorded as an extra output, so it also shows up in the printed summary and the results CSV.
+- **Old style:** `@value` / `@tolerance` with no `@check` before them check the **first** `@output` at the final time step, as older files do.
+- Any other setting in `#expect` (a typo like `@vlaue`) is an error.
+
+Where the results show up:
+
+- **Normal run (`main.py`):** after the summary, before any plot window opens, it prints one line per check, such as `PASS: V(out) [V] at 1 ms expected 3.1606 (1%), got 3.15968`, or `FAIL: ... off by 0.001`.
+- **Test runner (`ai_generated/run_tests.py`):** runs every `.pycir` file in `tests/` and prints PASS, FAIL, SKIP (no `#expect` block) or ERROR for each. A file with one check gets a single line. A file with several checks shows `3/4 checks passed`, with each check on its own line below; the file passes only if every check does. Both use the same comparison function, `check_expect` in `output.py`.
+
+### Loose tolerance warning
+
+This is checked separately for each check. If a tolerance is more than **25% of its `@value`**, the program assumes it may be a typo, such as `@tolerance: 10` (an absolute ±10) written instead of `10%`.
+
+- `main.py` prints a warning for each loose tolerance, then asks once: `Is this the tolerance you meant? (y/n)`. Anything other than `y` / `yes` stops the program before the simulation runs.
+- The test runner doesn't stop. It adds the warning to the end of that check's result line.
+- An absolute tolerance is compared as a percentage of `@value`, so `@tolerance: 0.1` with `@value: 6` (about 1.7%) gives no warning. With `@value: 0` there is nothing to compare against, so no warning is given.
+
+## 9. Errors
+
+All of these stop the program with a message instead of a crash. Errors about a single line include its **line number**.
+
+**Checked line by line:**
+
+- A line outside any block
+- A component line that doesn't have exactly 4 fields
+- An unknown component type letter
+- A resistor, capacitor or inductor with a value of 0 or less
+- A value that can't be parsed (bad number, prefix, or unit)
+- A source spec with a missing `)`, an unknown keyword (like `PULSE(...)`), or the wrong number of arguments
+- `@ylabel`, `@ylim` or `@x_axis` before any `@plot`, or `@color` before any `@output`
+- A range (`@xlim`, `@ylim`) that doesn't have exactly two values, smallest first
+- An unknown `@color`
+- A bad `#subcircuit` header (no name, no ports, defined twice, or ground used as a port), or an `X` line inside a subcircuit
+- An unknown setting in `#expect`
+
+**Checked once the whole input is in:**
+
+- No components
+- A missing `@time_step`, `@sim_time` or `@output_type`, or no `@output` lines
+- `@output_type` that isn't `plot`, `value` or `both`
+- `@time_step` of 0 or less, or `@sim_time` shorter than `@time_step`
+- Duplicate component names (including the `X1.R1`-style names inside subcircuits)
+- No ground node (`0` / `gnd`) in the circuit
+- An `@output` or `@check` with the wrong form, or one that names a node or component that doesn't exist
+- An `X` line that names an unknown subcircuit, or connects the wrong number of nodes
+- A check with no `@value`, a negative `@tolerance`, or an `@at` outside `@time_step`...`@sim_time`
+
+**Found while solving:**
+
+- A circuit that can't be solved (a "singular matrix"), usually because part of it has no path to ground, a node is fed only by current sources, or a loop is made only of voltage sources
+
+Unknown `@` settings are stored and ignored, not reported.
+
+## 9a. Typing a circuit in by hand
+
+`main.py` first asks for a file path. If what you type isn't a file it can open, it treats it as the first line of a circuit and asks for the rest one line at a time:
+
+```
+please enter your first line of data or path to file: #circuit
+Line 2: V1, a, 0, 5
+Line 3: R1 a, 0, 1k
+  Line 3: 'R1 a, 0, 1k' should have 4 fields: name, node+, node-, value
+  That line was not added, please type it again.
+Line 3: R1, a, 0, 1k
+...
+Line 8:
+  The circuit isn't complete yet: missing the @time_step setting in the #sim block
+  Add the missing lines, then submit an empty line again.
+Line 8: @time_step: 1us
+Line 9:
+Program compiled successfully, beginning computation...
+```
+
+- Each line is checked as soon as it's entered, together with the lines before it. A bad line is not added, and the same line number is asked for again.
+- An **empty line** means "done". The whole-circuit checks from section 9 run then. If one fails, you can keep adding lines and submit an empty line again.
+- Type **`quit`** to stop without running anything.
+- Outputs from a hand-typed circuit are saved as `manual.png` and `manual_results.csv`.
+
+## 10. Examples
+
+### DC voltage divider (`tests/test_case.pycir`)
+
+```
+* Project Proposal Test Case
+* name, node+, node-, value   (type from first letter; node 0 = ground)
+#circuit
+V1, in, 0, DC 10
+R1, in, 1, 10
+R2, 1, 0, 90
+#sim
+@time_step: 10us
+@sim_time: 20ms
+@output_type: value
+@output: current, R1
+#expect
+@value: 0.1
+@tolerance: 1%
+```
+
+Check: I = 10 V / (10 + 90) ohm = 0.1 A.
+
+### RC charging (tests the time stepping)
+
+```
+* RC charging: tau = R*C = 1k * 1u = 1ms
+#circuit
+V1, in, 0, DC 5
+R1, in, out, 1k
+C1, out, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 1ms
+@output_type: value
+@output: voltage, out
+#expect
+@value: 3.1606
+@tolerance: 1%
+```
+
+Check: V(t) = 5 * (1 - e^(-t/RC)) = 5 * (1 - e^-1) ≈ 3.1606 V at t = 1 ms.
+
+### Current source (`tests/current_and_voltage_source_test.pycir`)
+
+```
+#circuit
+V1, in, 0, DC 10
+R1, in, a, 1k
+I1, 0, a, 2m
+R2, a, 0, 1k
+#sim
+@time_step: 10us
+@sim_time: 1ms
+@output_type: value
+@output: voltage, a
+#expect
+@value: 6
+@tolerance: 0.1%
+```
+
+Check: at node a, (10 - Va)/1k + 2 mA = Va/1k, so Va = 6 V.
+
+### Subcircuits (`tests/subcircuit_test.pycir`)
+
+The `LOWPASS` block from section 4a, used twice in a row into a 10 kΩ load. It has outputs inside the instances, and an `#expect` block with several checks, one of them on a component (`Rload`) that isn't an `@output`:
+
+```
+@output: voltage, b
+@output: voltage, X1.mid
+@output: current, X2.R2
+#expect
+@check: voltage, b
+@value: 7.1429
+@tolerance: 0.1%
+@check: voltage, X1.mid
+@value: 9.2857
+@tolerance: 0.1%
+@check: current, X2.R2
+@value: 0.71429m
+@tolerance: 0.1%
+@check: current, Rload
+@value: 0.71429m
+@tolerance: 0.1%
+```
+
+Check: at DC the capacitors carry no current, so the chain is 4 × 1 kΩ in series with 10 kΩ. The current is I = 10 / 14k ≈ 0.71429 mA through every resistor, V(b) = 10k × I ≈ 7.1429 V, and V(X1.mid) = 10 − 1k × I ≈ 9.2857 V.
+
+### Frequency (`tests/frequency_test.pycir`)
+
+```
+#circuit
+V1, in, 0, SIN(2 1 1k)
+R1, in, out, 1k
+C1, out, 0, 0.1u
+V2, step, 0, DC 1
+R2, step, a, 2
+L1, a, ring, 1m
+C2, ring, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 5ms
+@output_type: value
+@output: frequency, voltage, out
+@output: frequency, voltage, ring
+#expect
+@check: frequency, voltage, out
+@value: 1kHz
+@tolerance: 0.1%
+@check: frequency, voltage, ring
+@value: 5.030kHz
+@tolerance: 0.1%
+```
+
+Check: a filter changes a sine's size and timing but not its frequency, so `out` stays at 1 kHz. The RLC circuit rings at f0 = 1/(2π√(LC)) ≈ 5.033 kHz, nudged down by its resistance to f0·√(1 − 1/(4Q²)) ≈ 5.030 kHz, with Q = √(L/C)/R ≈ 15.8.
+
+### SWEEP with combined and X-Y graphs
+
+`tests/RLC_SWEEP_xy_test.pycir` sweeps a series RLC circuit through resonance and uses `@plot`, `@xlim`, `@ylabel` and `@x_axis`.

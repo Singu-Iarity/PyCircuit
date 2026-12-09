@@ -1,0 +1,11 @@
+#circuit
+* this is a comment, #circuit tells the program to start reading the components, nodes, and values on the next line(s).
+V1, in, 0, DC 10
+R1, in, 0, 10
+#sim
+* #sim tells the program that the next lines are the simulation parameters and outputs for the circuit defined in #circuit.
+@time_step: 10us
+@sim_time: 20ms
+@output_type: value
+@output: current, R1
+@output: voltage, in

@@ -1,0 +1,12 @@
+* Series RLC step response: rings at f0 = 1/(2*pi*sqrt(LC)) ≈ 5.03 kHz
+#circuit
+V1, in, 0, DC 1
+R1, in, a, 2
+L1, a, out, 1m
+C1, out, 0, 1u
+#sim
+@time_step: 0.01us
+@sim_time: 2ms
+@output_type: plot
+@output: voltage, out
+@output: current, L1

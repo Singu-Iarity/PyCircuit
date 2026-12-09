@@ -1,0 +1,36 @@
+* Subcircuit test: the same two-stage RC filter block used twice in a row
+* LOWPASS = R1 (in -> mid), C1 (mid -> ground), R2 (mid -> out), C2 (out -> ground)
+* At DC the capacitors carry no current, so the whole chain is 4 x 1k in series with
+* the 10k load:  V(b) = 10 * 10k / 14k = 7.1429 V,  V(X1.mid) = 10 - 1k * (10 / 14k) = 9.2857 V
+* and the chain current is I = 10 / 14k = 0.71429 mA, the same through every resistor in it.
+* The #expect block checks all three, plus Rload's current, which isn't an @output.
+#subcircuit LOWPASS, in, out
+R1, in, mid, 1k
+C1, mid, 0, 1u
+R2, mid, out, 1k
+C2, out, 0, 1u
+#circuit
+V1, src, 0, DC 10
+X1, src, a, LOWPASS
+X2, a, b, LOWPASS
+Rload, b, 0, 10k
+#sim
+@time_step: 10us
+@sim_time: 100ms
+@output_type: value
+@output: voltage, b
+@output: voltage, X1.mid
+@output: current, X2.R2
+#expect
+@check: voltage, b
+@value: 7.1429
+@tolerance: 0.1%
+@check: voltage, X1.mid
+@value: 9.2857
+@tolerance: 0.1%
+@check: current, X2.R2
+@value: 0.71429m
+@tolerance: 0.1%
+@check: current, Rload
+@value: 0.71429m
+@tolerance: 0.1%

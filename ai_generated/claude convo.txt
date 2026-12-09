@@ -1,0 +1,2156 @@
+
+> real quick, does the program have the ability to deal with mutiple components
+  on one node? if so, can you create a test file in /tests/ thats really
+  complicated, with lots of branching nodes, componenet vraiety, etc, and add a
+  #expect block that tests some of the results on a few of the the components
+  inside?
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The solver handles any number of components on one node via modified nodal
+  analysis, but the #expect block only checks a single @value against the first
+  @output. I'm designing the circuit and checking the numbers with an
+  independent DC solve next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The simulator matches an independent DC solve to ~12 digits on all five
+  outputs. The comment values I wrote in the file were placeholders, so I'll
+  swap in the real ones, then run the test suite.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Yes, the program handles multiple components on one node. Each component adds
+  its contribution to that node's row in the matrix, so any number can share a
+  node. I added tests/complex_branching_test.txt and it passes along with the
+  rest of the suite (5/5 passed, 2 skipped because they have no #expect block).
+
+  The circuit: 16 components (2 voltage sources, 9 resistors, 3 capacitors, 2
+  inductors) on 7 nodes plus ground.
+  - Nodes a, c, d and e each connect 4 or more components.
+  - One capacitor connects two non-ground nodes (e to a), and there are two
+    sources.
+  - Ground is written as both 0 and gnd, which also tests that alias.
+  - The simulation runs for 40 ms, long enough to settle to its steady state. At
+    that point the capacitors carry no current and the inductors act like
+    wires, so the answers can be checked by hand.
+
+  How I checked it: I solved the steady-state circuit separately and compared it
+  to the simulator's final values for all 5 outputs. They matched to about 12
+  digits:
+
+  ┌────────────────┬────────────┐
+  │     Output     │   Value    │
+  ├────────────────┼────────────┤
+  │ current, R4    │ 4.2032 mA  │
+  ├────────────────┼────────────┤
+  │ voltage, d     │ 4.6129 V   │
+  ├────────────────┼────────────┤
+  │ current, L2    │ −2.5805 mA │
+  ├────────────────┼────────────┤
+  │ current, V2    │ 23.788 mA  │
+  ├────────────────┼────────────┤
+  │ voltage, a − e │ 3.0305 V   │
+  └────────────────┴────────────┘
+
+  Two limitations:
+  - Only one value is actually checked. The #expect block holds a single @value,
+    and the test runner compares it only against the first @output. So the test
+    checks R4's current (4.2032 mA ±1%), and the other expected values are
+    written as comments at the top of the file. If you write several @value
+    lines, load.py keeps only the last one.
+  - There's no capacitor current output. In solver.py, get_output raises an
+    error for capacitor current, so the test doesn't ask for one.
+
+  If you want every output checked, I can change load.py to read multiple @value
+  lines in the same order as the @output lines, and update the runner to check
+  each one. That means editing your parser, so I left it alone for now.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> ok, can you help me fix the capcitor current issue? just let me know why its
+  failing and ill fix it
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Capacitor current fails for two reasons, and fixing the first one runs
+  straight into the second.
+
+  1. There's no case for capacitors. In get_output (solver.py:99-108
+  (solver.py#L99-L108)) there are branches for R, V and L. A C falls through to
+  the else and raises No component of type 'C'.
+
+  2. The value you'd need is already gone by then. Capacitor current comes from
+  the change in voltage over one time step:
+
+  i = (C / dt) * (v_now - v_prev)
+
+  where v_now = V(node+) - V(node-). Its sign matches your current-direction
+  rule (into node+) and the stamp in capacitor.py. The problem is the order
+  inside run_sim: the update loop at solver.py:66 (solver.py#L66) sets v_prev =
+  v_now before the outputs are read at solver.py:72 (solver.py#L72). If you just
+  add a C branch to get_output using that formula, v_now - v_prev is always 0
+  and you'll get 0 A every step.
+
+  Inductors don't have this problem because the value stored there, i_prev, is
+  the current. Updating it first, then reading it, gives the right answer.
+
+  Fix: in the update loop at solver.py:65-66 (solver.py#L65-L66), work out the
+  current while the old v_prev is still there and store it on the component, for
+  example in comp["i"]. Then overwrite v_prev. In get_output, add a C branch
+  that returns comp["i"]. That's the same pattern the inductor uses.
+
+  To check it, add @output: current, C1 to RC_test.txt. At t = 1 ms you should
+  get about 5/1k · e⁻¹ ≈ 1.84 mA. In the new complex test, any capacitor current
+  should come out at about 0, since the circuit has settled.
+
+> ok, how do i compute the current? i can get the old voltage, but how to i get
+  equivalent resistenace/ESR?
+
+● You don't need an ESR. That's a real-world parasitic resistance, and your
+  capacitor model is ideal. The "equivalent resistance" you're thinking of is a
+  number your stamp already computes.
+
+  Where it comes from: each time step, capacitor.py (components/capacitor.py)
+  replaces the capacitor with a companion model, which is two simpler parts in
+  parallel:
+
+  - a conductance g = C / dt, so the equivalent resistance is dt / C
+  - a current source i_eq = g * v_prev
+
+  That's the first two lines of stamp:
+
+  g = comp["value"] / dt
+  i_eq = g * comp["v_prev"]
+
+  The current: the current through that pair is the conductance's current minus
+  the source's current:
+
+  i = g * v_now - i_eq
+    = (C / dt) * (v_now - v_prev)
+
+  So in the update loop in run_sim you only need three things:
+
+  - C, which is components[i]["value"]
+  - dt, which is already a variable there
+  - v_now, which is node_1_voltage - node_2_voltage (already computed on the
+    line before)
+
+  v_prev is the old voltage you already have, as long as you use it before the
+  line that overwrites it. It's the same structure as the inductor branch right
+  below it, where g = dt / L.
+
+  If you ever want ESR: model it in the circuit file rather than the solver, by
+  putting a small resistor in series with the capacitor:
+
+  Resr, out, x, 0.1
+  C1, x, 0, 1u
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+> ok, i implemented the current, let me know if it works
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The update loop is correct, but get_output has no C case yet, so capacitor
+  current still raises an error. I've added that branch temporarily in a test
+  script to check your math, leaving your file untouched. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The current calculation in run_sim is correct. It just can't be printed yet,
+  because get_output has no capacitor case. Any @output: current, C1 still
+  crashes with No component of type 'C'.
+
+  What's left: add a capacitor branch in get_output next to the inductor one at
+  solver.py:107-108 (solver.py#L107-L108), returning comp["i_prev"]. You store
+  the capacitor current under that same key, so it's the same line the inductor
+  uses.
+
+  How I checked the math: I added that branch only inside a throwaway test
+  script (your solver.py is unchanged) and ran two circuits:
+  - RC test, t = 1 ms: C1 carries 1.8403 mA. The exact answer is 5/1k · e⁻¹ =
+    1.8394 mA, so it's within 0.05%. That small gap is normal for this
+    time-stepping method. R1's current matches C1's too, as it should since
+    they're in series.
+  - Complex branching test: all three capacitors come out at 0 A at the end,
+    which is right because the circuit has settled by then.
+
+  The existing test suite still passes (5/5, 2 skipped).
+
+  One small thing: your run_sim changes start capacitors with i_prev = 0.0 too,
+  which is fine. It just means i_prev is the voltage-step current for a
+  capacitor and the running current for an inductor. You may want a comment
+  there so that's clear later.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+> ok, fixed the get_output bug, now how can i make the inductor current and
+  capacitor current time-coherent with each other?
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● They already line up. With your current code, the inductor and capacitor
+  currents are both values at the same time t, so there's nothing to change.
+
+  How I checked: I ran the RLC ringing circuit with outputs added for the
+  currents through L1, C1 and R1. Those three parts are in series, so their
+  currents must be identical at every step if the timing is right.
+
+  ┌────────────┬──────────────────────────────────────────┐
+  │ Comparison │ Largest difference over all 20,000 steps │
+  ├────────────┼──────────────────────────────────────────┤
+  │ L1 vs C1   │ 6 × 10⁻¹⁴ A                              │
+  ├────────────┼──────────────────────────────────────────┤
+  │ L1 vs R1   │ 2 × 10⁻¹⁶ A                              │
+  └────────────┴──────────────────────────────────────────┘
+
+  That's floating-point rounding noise next to a peak current of 30 mA. They
+  match from the very first step (10.0 µA each at t = 10 ns).
+
+  Why they line up: each step goes in this order:
+
+  1. Solve the matrix for x, the node voltages at time t.
+  2. Update each capacitor and inductor from those voltages:
+     - capacitor: i(t) = C/dt · (v(t) − v(t−dt))
+     - inductor: i(t) = i(t−dt) + dt/L · v(t)
+  3. Record the outputs.
+
+  Both update formulas use v(t), the voltage you just solved for, so both
+  currents are at time t. They're also the same equations the stamps in
+  capacitor.py and inductor.py used to build that step's matrix, which is why
+  the parts agree with each other so precisely.
+
+  When they would drift apart: this would break if you recorded outputs before
+  the update loop. Then the inductor would report the previous step's current,
+  but the resistor (computed live from x) would report the current one. It would
+  also break if you ever changed one component's integration formula without
+  changing the other's.
+
+  If you want to protect this, the series-current check above would make a good
+  permanent test. That would need the multi-@value #expect support mentioned
+  earlier, or a small custom check in the test runner.
+
+> ok, good. can you make me another cool test file with the current featureset
+  that graphs a cool result? make it as complicated, if not more complicated,
+  say >50 components, i wan to test the compute time of the program
+
+  Read 1 file, ran 2 shell commands (ctrl+o to expand)
+
+● I added tests/transmission_line_test.txt. It has 94 components and graphs a 10
+  V step bouncing back and forth along a simulated transmission line.
+
+  The circuit: a model of a long cable built from 30 identical sections in a
+  row. Each section is a 1 µH inductor, a 0.1 Ω resistor for wire loss, and a 1
+  nF capacitor to ground. Both ends are deliberately mismatched to the line: a 5
+  Ω source resistor at one end and a 500 Ω resistor in parallel with 100 pF at
+  the other. The file was written by a short script, so you can scale it up
+  easily.
+
+  What the graph shows: I rendered the plot to check it.
+  - The step travels: it reaches node n1 immediately, n15 after about 0.5 µs,
+    and the end n30 after about 1 µs.
+  - It reflects: it hits the high-resistance end and overshoots to about 16.6 V,
+    which is 1.66 times the source voltage.
+  - It bounces: the reflection travels back, reflects again off the
+    low-resistance source and inverts, and so on. That makes a staircase that
+    rings and decays every ~2 µs.
+  - It settles: at the end of the run it's at 9.5–9.9 V across the line, getting
+    close to the final value of 10 · 500/508 ≈ 9.84 V.
+  - Inductor current: I(L1) switches sign with each bounce.
+  - Capacitor current: I(Cload) spikes each time the wavefront hits the load,
+    which also exercises your new capacitor-current output.
+
+  Compute time: 6,000 steps with 92 unknowns took 1.12 s, about 0.19 ms per
+  step. That's faster than I expected. If you want to push it harder:
+  - Change @time_step to 0.5ns. That's 4× the steps, and should take roughly 4×
+    the time.
+  - Increase the number of sections. The matrix gets bigger, so the cost of each
+    step grows faster than the circuit does.
+
+  The test runner skips this file because it has no #expect block. Running it
+  through main.py will save transmission_line_test.png and a results CSV in the
+  project root, like your other plot tests.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\transmission_line_test.txt in the IDE. This may or
+  may not be related to the current task.</ide_opened_file>
+
+> ok, make a separate file with quadruple the sections and a 4x smaller time
+  step- lets really push the program
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I created tests/transmission_line_stress_test.txt. It has 120 sections (364
+  components, 362 unknowns) and a 0.5 ns time step, which makes 24,000 steps.
+  The timing run is still going in the background, and I'll report the time and
+  check the graph when it finishes.
+
+  I kept @sim_time at 12 µs, so only the section count and time step changed.
+  With 4× the sections, a wave takes about 3.8 µs to travel the line one way, so
+  you'll see the first reflection and partway through a second bounce, not the
+  full staircase. If you want the same number of bounces as the first file, set
+  @sim_time to 48 µs; that's 4× the steps again.
+
+> ok, about how long do you expect this sim to take with 4x the components? can
+  you rn a time analysis on it and tell how the big O generally scales with
+  number of circuit components?
+
+  Read 1 file (ctrl+o to expand)
+
+● The stress run is still going. While it runs, I'll do a separate scaling
+  study: short runs at different sizes, timing the matrix build and the solve
+  separately.
+
+  No result recorded for 1 call (ctrl+o to expand)
+  ⎿  $ cd "c:/Users/fredb/Documents/CSCI128/Create Project/PyCircuit" && python - <<'EOF'
+     import time, math, solver…
+  ⎿  Interrupted · What should Claude do instead?
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\transmission_line_stress_test.txt in the IDE. This
+  may or may not be related to the current task.</ide_opened_file>
+
+> should i quit the old stress test? its been quite a long time
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● It's been running about 7½ minutes (started around 01:33, now 01:40). That's
+  longer than I'd expect, and it prints nothing until the end, so there's no way
+  to tell how close it is.
+
+  My rough estimate: the 30-section version took 0.19 ms per step with 92
+  unknowns. The stress test has about 4× the unknowns (362) and 4× the steps
+  (24,000).
+  - If the cost per step grows with the square of the matrix size, that's about
+    3 ms per step, so roughly 1–2 minutes in total.
+  - If it grows with the cube, that's about 11 ms per step, so roughly 4–5
+    minutes.
+
+  It has already gone past both, so either the cost grows faster than I assumed
+  or something else is slowing it down. The scaling script you just stopped may
+  also still be running and competing for the CPU.
+
+  I'd recommend stopping it. The scaling study I started does 300 steps at each
+  of several sizes, timing the matrix build and the solve separately, and should
+  finish in well under a minute. That tells you the per-step cost at 362
+  unknowns, so you can predict the full run's time without waiting for it. Once
+  you know where the time goes, you can rerun the full stress test.
+
+  If you'd rather see the full run finish, it's fine to leave it; it isn't
+  hurting anything.
+
+  Want me to stop it (and check that the other script is gone) and then run the
+  scaling study?
+● Background command "Generate 120-section stress test, time the run, render
+  plot" failed with exit code 1
+
+● The old stress test has ended on its own, so there's nothing left to stop. It
+  exited with code 1, but its only output is the "364 components" line. There's
+  no Python error message, no timing and no plot.
+
+  A crash inside the simulator would normally print a traceback, so the process
+  was most likely killed from outside rather than failing on its own. That could
+  have happened when you stopped the scaling script, or when the earlier
+  command was moved to the background. Either way, the run doesn't tell us how
+  long the full simulation takes, and the test file itself is fine.
+
+  I haven't started anything new. Do you want me to run the short scaling study
+  now? It times about 300 steps at several circuit sizes, which should take
+  under a minute. That gives the per-step cost at 362 unknowns and how it grows
+  with circuit size, so you can predict the full run's time before deciding
+  whether to rerun it.
+
+> yeah, do the scaling study
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● There's a sharp jump between 82 and 162 unknowns that doesn't look like
+  ordinary algorithmic growth, so I'll check one suspect: numpy's linear-algebra
+  library running the solve on multiple threads.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The two test files' header comments had the unknown counts wrong, so I'll
+  correct them: 30 sections is 63 unknowns, not 92, and 120 sections is 243, not
+  362.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Your code scales fine. The slowdown comes from numpy's linear-algebra library
+  (OpenBLAS) splitting each solve across many threads. For matrices this small,
+  coordinating the threads costs far more than the math itself.
+
+  Scaling study (200 steps at each size; time per step):
+
+  ┌──────────┬────────────┬──────────┬───────┬────────┬───────┬────────────┐
+  │ Sections │ Components │ Unknowns │ Total │ Build  │ Solve │ Everything │
+  │          │            │          │       │ matrix │       │    else    │
+  ├──────────┼────────────┼──────────┼───────┼────────┼───────┼────────────┤
+  │ 10       │ 34         │ 22       │ 0.04  │ 0.01   │ 0.02  │ 0.01       │
+  │          │            │          │ ms    │        │       │            │
+  ├──────────┼────────────┼──────────┼───────┼────────┼───────┼────────────┤
+  │ 40       │ 124        │ 82       │ 0.30  │ 0.04   │ 0.23  │ 0.03       │
+  │          │            │          │ ms    │        │       │            │
+  ├──────────┼────────────┼──────────┼───────┼────────┼───────┼────────────┤
+  │ 80       │ 244        │ 162      │ 46.5  │ 0.11   │ 46.3  │ 0.10       │
+  │          │            │          │ ms    │        │       │            │
+  ├──────────┼────────────┼──────────┼───────┼────────┼───────┼────────────┤
+  │ 120      │ 364        │ 242      │ 64.3  │ 0.16   │ 64.0  │ 0.15       │
+  │          │            │          │ ms    │        │       │            │
+  ├──────────┼────────────┼──────────┼───────┼────────┼───────┼────────────┤
+  │ 160      │ 484        │ 322      │ 90.6  │ 0.27   │ 90.1  │ 0.22       │
+  │          │            │          │ ms    │        │       │            │
+  └──────────┴────────────┴──────────┴───────┴────────┴───────┴────────────┘
+
+  Going from 82 to 162 unknowns makes the solve about 200 times slower. That
+  isn't how solving a matrix grows, so I timed numpy.linalg.solve on its own,
+  with the default threading and limited to one thread:
+
+  ┌──────────┬─────────────────┬────────────┐
+  │ Unknowns │ Default threads │ One thread │
+  ├──────────┼─────────────────┼────────────┤
+  │ 82       │ 0.15 ms         │ 0.14 ms    │
+  ├──────────┼─────────────────┼────────────┤
+  │ 122      │ 38.1 ms         │ 0.29 ms    │
+  ├──────────┼─────────────────┼────────────┤
+  │ 242      │ 54.3 ms         │ 1.40 ms    │
+  ├──────────┼─────────────────┼────────────┤
+  │ 642      │ 142 ms          │ 11.5 ms    │
+  └──────────┴─────────────────┴────────────┘
+
+  Somewhere between 82 and 122 unknowns the library switches to multiple
+  threads, and every solve gets a fixed ~38 ms penalty. Single-threaded, the
+  time grows smoothly. Building the matrix and recording outputs is under 0.5 ms
+  per step even at 484 components.
+
+  Estimate for the stress test (24,000 steps, 243 unknowns):
+  - As it runs now: about 64 ms per step, so roughly 26 minutes. That's why the
+    earlier run never seemed to finish.
+  - With one thread: about 2 ms per step, so roughly 50 seconds.
+
+  The fix, for you to add: set this before numpy is imported anywhere, so at the
+  very top of main.py, above the other imports:
+
+  import os
+  os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
+  It has to come first because the setting is only read when numpy loads.
+
+  How it grows with circuit size: the number of unknowns n is the number of
+  nodes plus the number of voltage sources, so it grows roughly in step with the
+  number of components. Each time step does three things:
+  - Build the matrix: creating the empty n × n list costs O(n²), plus
+    O(components) for the stamps.
+  - Solve it: numpy first turns your list of lists into an array, which is
+    O(n²). Then the actual solve is O(n³), but it runs in fast compiled code.
+  - Record outputs: O(components) for each @output, from the name search in
+    get_output.
+
+  The single-threaded times above grow at about n^2.1. At these sizes, the O(n²)
+  list-to-array conversion is about 65–75% of the solve time. The O(n³) solve
+  only takes over at several hundred unknowns or more. So in practice a whole
+  run costs about O(steps × n²), heading towards O(steps × n³) for very large
+  circuits. Doubling the number of components makes each step about 4 times
+  slower, and halving the time step doubles the total.
+
+  I also fixed two numbers I'd got wrong in the test files' header comments. The
+  30-section file has 63 unknowns (not 92) and the stress test has 243 (not
+  362). Nothing else in those files changed.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> is it worth it to set thread count to 2 or 4, not just 1?
+
+● I'll measure it rather than guess.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● No, stick with 1 thread. Extra threads only start to help at around 1,500
+  unknowns, and your biggest test, the stress test, has 243.
+
+  Solve time per call for different thread counts. "From lists" is what your
+  code does now, passing in a list of lists; "math only" times the solve on a
+  ready-made numpy array.
+
+  ┌───────────────────┬──────────┬───────────┬───────────┬───────────┐
+  │     Unknowns      │ 1 thread │ 2 threads │ 4 threads │ 8 threads │
+  ├───────────────────┼──────────┼───────────┼───────────┼───────────┤
+  │ 122               │ 0.32 ms  │ 0.40      │ 0.84      │ 2.18      │
+  ├───────────────────┼──────────┼───────────┼───────────┼───────────┤
+  │ 242 (stress test) │ 1.21 ms  │ 1.38      │ 1.97      │ 4.39      │
+  ├───────────────────┼──────────┼───────────┼───────────┼───────────┤
+  │ 642               │ 10.5 ms  │ 10.2      │ 10.2      │ 15.0      │
+  ├───────────────────┼──────────┼───────────┼───────────┼───────────┤
+  │ 1500              │ 71.4 ms  │ 62.1      │ 51.8      │ 56.7      │
+  └───────────────────┴──────────┴───────────┴───────────┴───────────┘
+
+  - Up to 242 unknowns, 1 thread wins clearly. At the stress test's size, 4
+    threads is about 60% slower and 8 threads about 3.6 times slower. The math
+    is too quick to split up, so starting and syncing the threads costs more
+    than it saves.
+  - At 642 unknowns it's a tie, apart from 8 threads, which is still worse.
+  - At 1,500 unknowns, 4 threads is about 27% faster than 1. That would be a
+    circuit of roughly 2,000 or more components. Even there, 8 threads loses
+    again.
+
+  You would never get anything like the 30-fold speedup that going down to 1
+  thread gave you.
+
+  A bigger possible speedup: in the "from lists" times, most of the cost at your
+  sizes is numpy turning your list of lists into an array, not the solve
+  itself. At 242 unknowns, the solve is 0.25 ms out of 1.21 ms. If build_matrix
+  created A with numpy.zeros((N, N)) instead of a list of lists, that conversion
+  would go away. Your stamp functions would work unchanged, since they only use
+  A[i][j] += g. That would make each solve roughly 2 to 5 times faster at the
+  sizes you're testing.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+> ok, i added the A = numpy.zeros((N, N)) solution and commented my original,
+  can you do a time analysis on it again?
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Two bugs in main.py need fixing before timing: = 1 crashes because the
+  environment value must be a string, and OPENLABS is misspelled for OPENBLAS.
+  I'm setting the thread variable from the shell for the timing instead.
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● With your numpy.zeros change (and one thread), the full stress test now runs
+  in 14.5 seconds: 24,000 steps at 0.60 ms each. Before either fix it would have
+  taken about 26 minutes, so that's roughly 100 times faster overall.
+
+  Time per step at each size:
+
+  ┌──────────────────┬────────────────────────────┬──────────────┬─────────┐
+  │     Unknowns     │   Before the change, 1     │   Now, 1     │ Speedup │
+  │                  │           thread           │    thread    │         │
+  ├──────────────────┼────────────────────────────┼──────────────┼─────────┤
+  │ 83               │ ~0.30 ms                   │ 0.14 ms      │ ~2×     │
+  ├──────────────────┼────────────────────────────┼──────────────┼─────────┤
+  │ 163              │ ~0.75 ms                   │ 0.34 ms      │ ~2×     │
+  ├──────────────────┼────────────────────────────┼──────────────┼─────────┤
+  │ 243 (stress      │ ~1.7 ms                    │ 0.58 ms      │ ~3×     │
+  │ test)            │                            │              │         │
+  └──────────────────┴────────────────────────────┴──────────────┴─────────┘
+
+  Where the time goes now:
+
+  ┌──────────┬──────────────┬─────────┬─────────────────┐
+  │ Unknowns │ Build matrix │  Solve  │ Everything else │
+  ├──────────┼──────────────┼─────────┼─────────────────┤
+  │ 83       │ 0.08 ms      │ 0.03 ms │ 0.03 ms         │
+  ├──────────┼──────────────┼─────────┼─────────────────┤
+  │ 243      │ 0.25 ms      │ 0.25 ms │ 0.08 ms         │
+  ├──────────┼──────────────┼─────────┼─────────────────┤
+  │ 323      │ 0.48 ms      │ 0.64 ms │ 0.14 ms         │
+  ├──────────┼──────────────┼─────────┼─────────────────┤
+  │ 643      │ 1.36 ms      │ 3.37 ms │ 0.30 ms         │
+  └──────────┴──────────────┴─────────┴─────────────────┘
+
+  - The solve got much cheaper, because numpy no longer has to convert a list of
+    lists every step. At 243 unknowns it went from 1.40 ms to 0.25 ms.
+  - The build got a little slower: at 243 unknowns, 0.16 ms went up to 0.25 ms.
+    Changing a single element of a numpy array (A[i][j] += g) is slower than
+    changing a Python list. For small circuits, building the matrix is now the
+    largest part of each step.
+  - Growth is now about n^1.75 between 83 and 643 unknowns, down from about
+    n^2.1. For small and medium circuits the per-component Python work
+    dominates, which grows only linearly. For larger circuits the O(n³) solve
+    slowly takes over: at 643 unknowns it's already two-thirds of the time.
+
+  The stress test's results look right: the far end peaks at 15.65 V, the same
+  reflection overshoot as before.
+
+  The stress test run sets the thread limit from the shell. Once main.py:2
+  (main.py#L2) is fixed ("OPENBLAS_NUM_THREADS" spelled correctly, value as the
+  string "1"), running through main.py should give the same speed.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> how can i make it so that the program also prints the number of components
+  and the time it took the time it took to compute at the end of the
+  computation?
+
+● Both can go in main.py, around the existing run_sim call:
+
+  - Component count: parse_lines returns one entry per component line, so the
+    count is just len(components).
+  - Compute time: read a timer just before and just after run_sim, and subtract.
+    Use time.perf_counter(). It's the clock meant for measuring how long
+    something takes. time.time() is wall-clock time and can jump if the system
+    clock changes.
+
+  import time   # add with your other imports at the top
+
+  ...
+  print("Program compiled successfully, beginning computation...")
+  start = time.perf_counter()
+  times, values = run_sim(components, settings)
+  elapsed = time.perf_counter() - start
+  print(f"Simulated {len(components)} components over {len(times)} time steps in
+  {elapsed:.2f} s")
+  print("Program ran successfully, printing result...")
+
+  len(times) gives the number of time steps, which helps explain why a run took
+  as long as it did. You can drop it if you only want the two numbers you asked
+  for.
+
+  The timer only covers the simulation. Parsing the file and plotting aren't
+  included. If you want the whole run timed instead, put start near the top of
+  the file and elapsed after show_results(...). Be careful with that: plt.show()
+  waits until you close the plot window, so that time would be counted too.
+
+  You could also use format_value(elapsed, "s") from output.py instead of
+  {elapsed:.2f} s. Short runs would then print as something like 850 ms rather
+  than 0.85 s.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> can i make it so that the simulation time print() statement can print after
+  the summary prints but where i dont have to wait until i close the pyplot
+  window for it to print?
+
+● Yes. The wait happens inside show_results in output.py. It prints the summary
+  and then calls plot_results, and plot_results stops at plt.show() until you
+  close the window. Anything printed in main.py after show_results(...) has to
+  wait for that, so the timing line needs to be printed inside show_results,
+  between the summary and the plot.
+
+  1. Add a parameter to show_results in output.py and print the line right after
+  the summary:
+
+  def show_results(settings, times, values, input_path, num_components,
+  elapsed):
+      ...
+      print_summary(settings, times, values)
+      print(f"Simulated {num_components} components over {len(times)} time steps
+  in {elapsed:.2f} s")
+      if settings["output_type"] in ["plot", "both"]:
+          plot_results(settings, times, values, base + ".png")
+      ...
+
+  2. In main.py, pass the two values in and delete your old timing print:
+
+  show_results(settings, times, values, input_path, len(components), elapsed)
+
+  The output then comes in this order:
+  1. the summary lines
+  2. the timing line
+  3. the plot window opens
+
+  If you'd rather keep show_results's parameters unchanged, main.py could call
+  print_summary and plot_results itself instead. That spreads the output logic
+  across two files, though, so I'd go with the parameter.
+
+  Don't use plt.show(block=False) to get around the wait. Your program would
+  reach the end immediately and close the plot window right after opening it.
+
+  There's also an existing bug here that will bite you: input_path is only set
+  when you load a file. If you type the circuit in by hand, show_results(...,
+  input_path, ...) crashes with a NameError. Setting input_path = None near the
+  top of main.py fixes it. show_results already handles None by naming the
+  outputs manual.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> ok, now can we make SWEEP and SIN voltage sources possible, and/or current
+  sources?
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Yes, and both fit the solver well. Since you've been writing the solver code
+  yourself, here's the plan. I can implement any part of it if you'd rather.
+
+  1. Parsing: load.py:24-35 (load.py#L24-L35)
+
+  SIN and SWEEP specs don't parse yet. Right now values[3].split() turns SIN(0 5
+  1k) into ["SIN(0", "5", "1k)"], so the source name becomes "SIN(" and only
+  the 5 survives as the value. Instead:
+  - If the spec contains (, the name is the text before it (uppercased), and the
+    arguments are the text between ( and ).
+  - Split the arguments on spaces and run each one through parse_value.
+  - Store them on the component, for example comp["source"] = "SIN" and
+    comp["args"] = [0, 5, 1000].
+  - Keep DC 5 and plain 5 working the way they do now.
+
+  Current sources don't parse at all. I lines fall into the else branch, so
+  parse_value("DC 1m") fails. Change line 24 to if component_type in ["V", "I"]:
+  so they use the same spec parsing as voltage sources.
+
+  2. A source value that changes with time
+
+  Write one helper, for example source_value(comp, t, sim_time), and use it
+  everywhere a source's value is needed:
+
+  ┌─────────────────────┬───────────────────────────────────────────────────┐
+  │        Spec         │                  Value at time t                  │
+  ├─────────────────────┼───────────────────────────────────────────────────┤
+  │ DC                  │ comp["value"]                                     │
+  ├─────────────────────┼───────────────────────────────────────────────────┤
+  │ SIN(off amp f       │ off + amp * sin(2*pi*f*t + radians(phase))        │
+  │ [phase])            │                                                   │
+  ├─────────────────────┼───────────────────────────────────────────────────┤
+  │ SWEEP(amp f0 f1)    │ amp * sin(2*pi * (f0*t + (f1 - f0) * t**2 /       │
+  │                     │ (2*sim_time)))                                    │
+  └─────────────────────┴───────────────────────────────────────────────────┘
+
+  SWEEP gotcha: the obvious sin(2*pi*f(t)*t), with f(t) = f0 + (f1-f0)*t/T, is
+  wrong. It actually sweeps up to about 2*f1 - f0, so SWEEP(5 100 10k) would end
+  near 20 kHz instead of 10 kHz. The angle inside sin has to add up the
+  frequency over time, which is what the formula in the table does. You can
+  check it by looking at how fast the angle grows: f0 + (f1-f0)*t/T, which is
+  exactly the frequency you want.
+
+  3. Feeding the time into the solver
+
+  At the moment build_matrix never sees t, so nothing can vary with time.
+  - Pass t and settings["sim_time"] from solver.py:62 (solver.py#L62) into
+    build_matrix, and on to the source stamps.
+  - In source.py (components/source.py), change b[k] = comp["value"] to b[k] =
+    source_value(comp, t, sim_time).
+
+  4. Current sources (new components/current_source.py)
+
+  A current source is simpler than a voltage source. It needs no extra matrix
+  row and no stamp in A, only two entries in b. With the SPICE convention
+  (current flows from node+ through the source to node-, so I1, 0, 1, DC 1m
+  pushes 1 mA into node 1):
+
+  I = source_value(comp, t, sim_time)
+  if ia is not None: b[ia] -= I
+  if ib is not None: b[ib] += I
+
+  index_sources already only gives an index to V, so leave that as it is. Do add
+  an I case to build_matrix and to get_output's current section; for a current
+  source, the current is just its own value at time t.
+
+  Watch for: a node whose only connections are current sources has nothing
+  setting its voltage. The matrix then can't be solved, and you'll get numpy's
+  LinAlgError: Singular matrix. Real simulators give the same error. It's worth
+  catching that and printing a clearer message.
+
+  5. Time step for sine sources
+
+  dt has to be much shorter than a sine's period, or the waveform comes out
+  jagged and gets weaker as it goes through capacitors and inductors. Aim for at
+  least 50–100 steps per cycle of the highest frequency. For SWEEP(5 100 10k)
+  that means @time_step: 1us or smaller.
+
+  Tests that would check it
+
+  - SIN into a resistor: V1, in, 0, SIN(0 5 1k) across R1 = 1k. The current
+    should be 5 mA * sin(2π·1k·t) exactly, at any t.
+  - Current source into an RC: I1, 0, out, DC 1m with R1, out, 0, 1k and C1,
+    out, 0, 1u. V(out) rises as 1·(1 − e^(−t/1ms)) and settles at 1 V. That has
+    the same shape as your RC test, so it's easy to compare.
+  - SWEEP into an RC low-pass filter: sweep 100 Hz → 10 kHz into R = 1k, C =
+    100n, where the filter starts cutting at 1.6 kHz. Plotting V(out) shows the
+    waveform shrinking as the frequency rises, which makes a good graph.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\load.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> ok, how do I implement the pasring change?
+
+● Replace the if component_type == "V": block at load.py:24-35 (load.py#L24-L35)
+  with this:
+
+              if component_type in ["V", "I"]:
+                  spec = values[3]
+                  if "(" in spec:
+                      # SIN(0 5 1k) / SWEEP(5 100 10k): name before "(",
+  arguments inside
+                      if not spec.endswith(")"):
+                          raise ValueError(f"Line {i + 1}: '{line}' is missing a
+  closing ')'")
+                      source = spec[:spec.index("(")].strip().upper()
+                      inside = spec[spec.index("(") + 1:-1]
+                      args = [parse_value(a) for a in inside.split()]
+                      if source == "SIN" and len(args) not in [3, 4]:
+                          raise ValueError(f"Line {i + 1}: SIN needs (offset
+  amplitude freq [phase])")
+                      if source == "SWEEP" and len(args) != 3:
+                          raise ValueError(f"Line {i + 1}: SWEEP needs
+  (amplitude f_start f_stop)")
+                      if source not in ["SIN", "SWEEP"]:
+                          raise ValueError(f"Line {i + 1}: unknown source type
+  '{source}'")
+                      if len(args) == 3 and source == "SIN":
+                          args.append(0)  # default phase
+                      comp = {"name": name, "type": component_type, "nodes":
+  nodes, "source": source, "args": args}
+                  else:
+                      # "DC 5" or plain "5"
+                      parts = spec.split()
+                      if len(parts) == 1:
+                          value = parts[0]
+                      elif parts[0].upper() == "DC":
+                          value = parts[1]
+                      else:
+                          raise ValueError(f"Line {i + 1}: can't read source
+  spec '{spec}'")
+                      comp = {"name": name, "type": component_type, "nodes":
+  nodes, "value": parse_value(value), "source": "DC"}
+              else:
+                  value = values[3]
+                  comp = {"name": name, "type": component_type, "nodes": nodes,
+  "value": parse_value(value)}
+
+  How it works:
+
+  - "(" in spec separates the function-style specs from DC. Because the input
+    file splits fields on commas and SIN's arguments are separated by spaces,
+    values[3] holds the whole SIN(0 5 1k) as one string.
+  - Slicing around the brackets: for SIN(0 5 1k):
+    - spec[:spec.index("(")] is "SIN".
+    - spec[spec.index("(") + 1:-1] is "0 5 1k", the text between the ( and the
+      final ).
+    - .split() on that gives ["0", "5", "1k"]. Each one goes through
+      parse_value, so SI prefixes like 1k work inside the brackets too.
+  - .upper() makes sin(...) and Sin(...) work, since the format spec says
+    keywords are case-insensitive. It also makes dc 5 work, which the old code
+    didn't handle.
+  - Default phase: appending a phase of 0 when it's left out means your
+    source_value function can always read args[3] for SIN, without checking the
+    length.
+  - No "value" for SIN and SWEEP: those components have "args" instead. Any code
+    that still uses comp["value"] on a time-varying source (like the current
+    source.stamp) will then fail with a KeyError you can see straight away. If
+    it set a value, the source would quietly act as DC.
+  - Clearer errors: there's now a message for an unknown keyword like
+    PULSE(...), a missing ), or the wrong number of arguments. The old code
+    would have read SIN(0 as the source name and carried on silently.
+
+  To check it: run load.py on a small file containing these lines and print the
+  components:
+
+  V1, a, 0, SIN(0 5 1k)
+  V2, b, 0, SIN(1 2 50 90)
+  V3, c, 0, sweep(5 100 10k)
+  I1, 0, d, DC 1m
+  V4, e, 0, 12
+
+  You should see:
+  - args of [0.0, 5.0, 1000.0, 0] for V1, [1.0, 2.0, 50.0, 90.0] for V2, and
+    [5.0, 100.0, 10000.0] for V3, with source set to SIN, SIN and SWEEP.
+  - value 0.001 for I1 and 12.0 for V4, both with source set to DC.
+
+  The simulator won't run these sources yet. source.stamp still reads
+  comp["value"], and current sources have no stamp, so the source_value function
+  (step 2 of the earlier plan) comes next.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\load.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> ok i inserted your code, can you check that its functioning?
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The new parser drops the components.append line, so every file returns an
+  empty list and all five tests fail. I'm putting that line back in a scratch
+  copy to check the rest. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Your parsing changes are correct, but load.py is missing one line:
+  components.append(comp). Without it, every file parses to an empty component
+  list, so all 5 tests with an #expect block fail right now. I left your file
+  unchanged.
+
+  The fix: add the line back straight after the last comp = {...} line (the one
+  in the final else: branch), just before elif current_block == "sim":. Indent
+  it to line up with if component_type in ["V", "I"]:, so that it runs for every
+  component type:
+
+              else:
+                  value = values[3]
+                  comp = {"name": name, "type": component_type, "nodes": nodes,
+  "value": parse_value(value)}
+              components.append(comp)
+          elif current_block == "sim":
+
+  Checked on a scratch copy with that line added:
+  - All 7 sample lines parse correctly: SIN with and without a phase, lowercase
+    sweep(...) and dc 3.3, a current source, a plain voltage, gnd, and a
+    resistor.
+  - All 5 bad lines give their intended error message:
+    - a missing )
+    - SIN with too few arguments
+    - SWEEP with too many arguments
+    - an unknown keyword like PULSE(...)
+    - AC 5
+  - The 4 existing test circuits I ran give the same results as before.
+
+  Next is step 2: the source_value function, and passing t into build_matrix so
+  the sources can change over time.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\load.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+> ok, lets do the next step
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The components.append line is back in (line 53). This step has three parts:
+  add a source_value function in source.py, pass it the time, and send the time
+  down from the solver.
+
+  1. In components/source.py, add the function and use it in stamp:
+
+  import math
+
+  def source_value(comp, t, sim_time):
+      if comp["source"] == "DC":
+          return comp["value"]
+      args = comp["args"]
+      if comp["source"] == "SIN":
+          offset, amplitude, freq, phase = args
+          return offset + amplitude * math.sin(2 * math.pi * freq * t +
+  math.radians(phase))
+      if comp["source"] == "SWEEP":
+          amplitude, f_start, f_stop = args
+          # the angle adds up the frequency over time, it is NOT 2*pi*f(t)*t
+          angle = 2 * math.pi * (f_start * t + (f_stop - f_start) * t**2 / (2 *
+  sim_time))
+          return amplitude * math.sin(angle)
+      raise ValueError(f"Unknown source type '{comp['source']}' on
+  {comp['name']}")
+
+  def stamp(A, b, comp, node_index, t, sim_time):
+      k = comp["index"]
+      b[k] = source_value(comp, t, sim_time)
+      ...  # rest unchanged
+
+  2. In solver.py, give build_matrix the time at line 26 and pass it through to
+  the source at line 34:
+
+  def build_matrix(components, node_index, N, dt, t, sim_time):
+      ...
+          elif components[i]["type"] == "V":
+              source.stamp(A, b, components[i], node_index, t, sim_time)
+
+  3. In the call at solver.py:62 (solver.py#L62), pass the step's time:
+
+          A, b = build_matrix(components, node_index, N, dt, t,
+  settings["sim_time"])
+
+  Why the time is t: each step solves for the voltages and currents at the end
+  of that step, t = step * dt. The capacitor and inductor stamps work out their
+  values at that same moment, so the source has to use t too, not t - dt.
+  Otherwise the sine would lag the rest of the circuit by one step.
+
+  Not needed:
+  - get_output for a voltage source still reads its current from x, so it needs
+    no change.
+  - SIN and SWEEP take their values from args, so the KeyError I mentioned only
+    happens if something still reads comp["value"] on one of them.
+
+  A test to try once it's in: a 1 kHz sine across a 1 kΩ resistor. At t = 0.25
+  ms the sine is at its peak, so the current should be 5 mA:
+
+  * SIN into a resistor: I = 5 mA * sin(2*pi*1k*t), peak at t = 0.25 ms
+  #circuit
+  V1, in, 0, SIN(0 5 1k)
+  R1, in, 0, 1k
+  #sim
+  @time_step: 1us
+  @sim_time: 0.25ms
+  @output_type: value
+  @output: current, R1
+  #expect
+  @value: 5m
+  @tolerance: 0.1%
+
+  If you change @output_type to plot and @sim_time to 3ms, the graph should show
+  three clean sine cycles.
+
+  Current sources (step 4) come next. Their stamp goes in b only and will use
+  the same source_value function.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+> "
+  File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py",
+  line 35, in <module>
+      times, values = run_sim(components, settings)
+                      ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+    File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py",
+  line 62, in run_sim
+      A, b = build_matrix(components, node_index, N, dt, t,
+  settings["sim_time"])
+
+  ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py",
+  line 34, in build_matrix
+      source.stamp(A, b, components[i], node_index, t, sim_time)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  TypeError: stamp() takes 4 positional arguments but 6 were given
+  "
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The solver changes are in, but stamp in components/source.py
+  (components/source.py#L16) still has its old version. Its signature is still
+  stamp(A, b, comp, node_index), so it only accepts 4 arguments, while the
+  solver now passes 6. The line inside it also still uses comp["value"].
+
+  Change the first three lines of stamp to:
+
+  def stamp(A, b, comp, node_index, t, sim_time):
+      k = comp["index"]
+      b[k] = source_value(comp, t, sim_time)
+
+  Leave the rest of stamp as it is.
+
+  If you only fixed the signature, DC circuits would run again, but any SIN or
+  SWEEP source would crash with KeyError: 'value'. Those components have "args"
+  instead of "value", so the second line matters too.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\components\source.py in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> "
+  File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py",
+  line 35, in <module>
+      times, values = run_sim(components, settings)
+                      ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+    File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py",
+  line 62, in run_sim
+      A, b = build_matrix(components, node_index, N, dt, t,
+  settings["sim_time"])
+
+  ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py",
+  line 34, in build_matrix
+      source.stamp(A, b, components[i], node_index, t, sim_time)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  TypeError: stamp() takes 4 positional arguments but 6 were given
+  "
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● You changed the b[k] = ... line, but the def line above it at
+  components/source.py:16 (components/source.py#L16) still only lists 4
+  parameters:
+
+  def stamp(A, b, comp, node_index):
+
+  It needs t and sim_time at the end:
+
+  def stamp(A, b, comp, node_index, t, sim_time):
+
+  Once that's saved, the error should go away. Without it, the b[k] line would
+  fail next anyway, because t and sim_time would be undefined inside stamp.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\resistor_SIN_source_test.txt in the IDE. This may or
+  may not be related to the current task.</ide_opened_file>
+
+> ok, i changed the sin wave frequency to 1MHz, and decreased the time_step to
+  0.01ns, and i get this error:
+  "
+  File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\main.py",
+  line 38, in <module>
+      show_results(settings, times, values, input_path, len(components),
+  elapsed)
+
+  ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\output.py",
+  line 59, in show_results
+      print_summary(settings, times, values)
+      ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\output.py",
+  line 31, in print_summary
+      print(describe(settings["outputs"][i], values[i][-1], times[-1]))
+                                             ~~~~~~~~~^^^^
+  IndexError: list index out of range
+  "
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The values got swapped: 0.01ns went into @sim_time instead of @time_step.
+
+  @time_step: 1us
+  @sim_time: 0.01ns
+
+  That asks for a 0.01 ns simulation in 1 µs steps. run_sim works out steps =
+  round(0.01ns / 1us), which is round(0.00001) = 0, so the time loop never runs.
+  times and values come back empty, and the first thing to read a value fails:
+  print_summary looking up values[i][-1].
+
+  Fixing the file: at 1 MHz, one cycle lasts 1 µs and the peak is at 0.25 µs
+  (not 0.25 ms anymore). Also, 0.01 ns would be 100,000 steps per cycle, far
+  more than you need; 1 ns already gives 1,000 steps per cycle.
+
+  * SIN into a resistor: I = 5 mA * sin(2*pi*1M*t), peak at t = 0.25 us
+  #circuit
+  V1, in, 0, SIN(0 5 1M)
+  R1, in, 0, 1k
+  #sim
+  @time_step: 1ns
+  @sim_time: 0.25us
+  @output_type: plot
+  @output: current, R1
+  #expect
+  @value: 5m
+  @tolerance: 0.1%
+
+  To see a few full cycles on the graph, use @sim_time: 3us. Keep in mind that
+  the #expect check reads the last value, so it only makes sense when sim_time
+  ends right on a peak, like 0.25 µs, 1.25 µs or 2.25 µs.
+
+  Catching this in future: add a check in run_sim right after the steps = ...
+  line at solver.py:48 (solver.py#L48), so a mistake like this gives a clear
+  message instead of an IndexError deep inside the output code:
+
+  if steps < 1:
+      raise ValueError(f"sim_time ({settings['sim_time']:g} s) must be longer
+  than time_step ({dt:g} s)")
+
+  That's the "sim_time must be greater than time_step" rule from FORMAT.md,
+  which the parser doesn't check yet.
+
+  Writing 1M for 1 MHz is correct here, because capital M means mega. Be careful
+  with 1MEGHz, though: the meg prefix is only recognised in lowercase, so it
+  fails with an "unknown unit" error. 1megHz and 1MHz both work.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\RLC_SWEEP_test.txt in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> by the way, is there a different file extnesion i should be using for all my
+  test case/input files? ive been using .txt, but i could be kinda cool to use
+  a custom file extenstion or use a more relevant existing extenstion for them
+
+● Your own format document, ai_generated/FORMAT.md, is already titled "PyCircuit
+  Input Format (.cir)", so some extension other than .txt was the plan from the
+  start. Here are the options:
+
+  Extension: .cir
+  Pros: Short, and recognised as a circuit file
+  Cons: Used by SPICE netlists. Your format isn't SPICE (it uses commas, #
+    blocks and @ settings), so SPICE tools and editor extensions would misread
+    it.
+  ────────────────────────────────────────
+  Extension: .sp, .net, .spice
+  Pros: Same idea
+  Cons: Same problem, or worse
+  ────────────────────────────────────────
+  Extension: .pycir
+  Pros: Unique, obviously yours, and matches the project name
+  Cons: Nothing recognises it out of the box
+  ────────────────────────────────────────
+  Extension: .pyc
+  Pros: Short
+  Cons: Don't use it. It's Python's compiled bytecode extension, and Python
+    writes those files into __pycache__. Some tools and .gitignore templates
+    hide or delete .pyc files automatically.
+
+  I'd go with .pycir. It's distinctive, nothing else uses it, and since your
+  format is its own thing, a unique extension is more honest than borrowing
+  SPICE's.
+
+  What switching involves:
+  - Renaming: your code doesn't care about the extension. main.py opens whatever
+    path you type, and output.py builds the output file names from the input
+    name without its extension.
+  - Test runner: run_tests.py (ai_generated/run_tests.py) runs every file in
+    tests/. That still works, but once the tests share an extension it could
+    skip anything that isn't a .pycir file. Then a stray README or notes file in
+    tests/ won't show up as an ERROR.
+  - FORMAT.md: change the extension in its title to match.
+  - Editor setup (optional): VS Code shows .pycir files as plain text. You can
+    add this to your VS Code settings so they're treated like another language,
+    which gives you a few syntax colours:
+  "files.associations": { "*.pycir": "ini" }
+    The ini mode colours your * comment lines and the text before @...:
+    reasonably well. Proper highlighting for your exact format would need a
+    small VS Code extension.
+
+  Want me to rename the files in tests/ and update the runner and FORMAT.md?
+
+> yes, go ahead
+
+  Ran 3 shell commands · 1 failed (ctrl+o to expand)
+
+● All 11 test files are now .pycir, and everything that referred to them is
+  updated:
+
+  - run_tests.py (ai_generated/run_tests.py) now only runs .pycir files, so a
+    stray notes or README file in tests/ won't show up as an ERROR.
+  - FORMAT.md (ai_generated/FORMAT.md) has .pycir in its title and in the
+    example file path.
+  - The quick-test blocks at the bottom of load.py (load.py#L89) and output.py
+    (output.py#L68) pointed at tests/test_case.txt and tests/RC_test.txt. They
+    now point at the .pycir versions, so running those files directly still
+    works.
+
+  Test run after the rename: 5 of 6 passed, 1 failed, 5 skipped. The failure has
+  nothing to do with the rename. resistor_SIN_source_test.pycir has @sim_time:
+  1us, and at 1 MHz that's exactly one full cycle. The sine is back at 0 there,
+  so the last value is ~0 A (3e-18), not the 5 mA peak in #expect. Set @sim_time
+  to 0.25us, or any other peak time like 1.25us, and it should pass.
+
+  Check your open editor tab: RLC_SWEEP_test.txt was open in VS Code and empty
+  on disk, so it's now RLC_SWEEP_test.pycir. If you had unsaved changes in it,
+  saving that tab will recreate the old .txt file. In that case, copy what you
+  wrote into RLC_SWEEP_test.pycir and delete the .txt. The test runner will skip
+  the .txt file now, so it won't cause any errors in the meantime.
+
+  The .png and _results.csv files in the project root are named after the input
+  file without its extension, so they're unaffected.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\RLC_SWEEP_test.pycir in the IDE. This may or may not
+  be related to the current task.</ide_opened_file>
+
+> can we change sweep to have 4 args? V_min, V_max, f_min, f_max?
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Yes. Two lines of code need to change, plus the docs and your SWEEP test file.
+
+  The sine's centre is (V_max + V_min) / 2 and its amplitude is (V_max − V_min)
+  / 2. So SWEEP(0 5 100 10k) swings between 0 V and 5 V. To get the same wave as
+  the old SWEEP(5 ...), write SWEEP(-5 5 ...).
+
+  1. load.py:34-35 (load.py#L34-L35): check for 4 arguments:
+
+                      if source == "SWEEP" and len(args) != 4:
+                          raise ValueError(f"Line {i + 1}: SWEEP needs (V_min
+  V_max f_min f_max)")
+
+  2. components/source.py:10 (components/source.py#L10): replace the SWEEP
+  branch:
+
+      if comp["source"] == "SWEEP":
+          v_min, v_max, f_min, f_max = args
+          offset = (v_max + v_min) / 2
+          amplitude = (v_max - v_min) / 2
+          angle = 2 * math.pi * (f_min * t + (f_max - f_min) * t**2 / (2 *
+  sim_time))
+          return offset + amplitude * math.sin(angle)
+
+  You might want a check in load.py that V_min isn't greater than V_max. If it
+  is, the code above still runs, but the sine comes out flipped upside down.
+
+  3. Your test file: RLC_SWEEP_test.pycir (tests/RLC_SWEEP_test.pycir) has
+  SWEEP(1 1k 10M), which will fail the new 4-argument check. For the same ±1 V
+  swing, write SWEEP(-1 1 1k 10M).
+
+  Watch the time step on that file: it sweeps up to 10 MHz, which needs a
+  @time_step of 2 ns or less (about 50 steps per cycle at the top frequency).
+  Otherwise the high-frequency end comes out jagged and too small.
+
+  4. FORMAT.md:86 (ai_generated/FORMAT.md#L86): the SWEEP row should become
+  something like:
+
+  | `SWEEP(<v_min> <v_max> <f_min> <f_max>)` | Sine between v_min and v_max
+  whose frequency moves linearly from f_min to f_max over sim_time | `SWEEP(0 5
+  100 10k)` |
+
+  I can make the FORMAT.md change (that file is AI-generated) and fix the test
+  file's SWEEP line once your code is in, if you'd like.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\load.py in the IDE.
+  This may or may not be related to the current task.</ide_opened_file>
+
+> ok, the code is in, go ahead and update the test file and docs
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Besides the SWEEP line, the test file has a few other problems that would stop
+  it running, so I'll fix those too and then run it.
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● The test file and the docs are updated, and the sweep test now runs and shows
+  a clean resonance peak.
+
+  RLC_SWEEP_test.pycir (tests/RLC_SWEEP_test.pycir): besides changing to the
+  4-argument form, I had to fix three other things. The file wouldn't have run,
+  or the graph wouldn't have shown anything useful:
+
+  - A missing comma: C1 2, 0, 1u became C1, 2, 0, 1u. Without the comma the line
+    only has 3 fields, so the parser would crash.
+  - An output node that doesn't exist: the file asked for voltage, out, but
+    there's no node called out. I changed it to voltage, 2, the capacitor's
+    voltage.
+  - The sweep settings:
+    - Old: 1 kHz → 10 MHz over 2 ms, in 10 ns steps.
+    - Problems with that: the circuit resonates at about 5.03 kHz. A sweep that
+      fast would pass resonance within the first microsecond and spend almost
+      all its time far above it, where the circuit barely responds. At 10 MHz a
+      10 ns step is also only 10 steps per cycle, so the waveform would come out
+      jagged.
+    - Now: SWEEP(-1 1 1k 10k) over 20 ms in 1 µs steps. That's ±1 V, passing
+      resonance at about 9 ms, with at least 100 steps per cycle.
+
+  Result: 20,000 steps in 0.16 s. I rendered the graph and checked it:
+  - Inductor current builds up to a peak of 0.091 A at 9.3 ms, close to the 0.1
+    A you'd expect at resonance (1 V / 10 Ω), then dies away as the frequency
+    moves past.
+  - Capacitor voltage peaks at about 2.9 V, roughly the circuit's quality factor
+    (Q ≈ 3.2) times the 1 V input. That's the expected boost at resonance.
+
+  The peaks land a little below and a little after the ideal values. That's
+  expected, because the frequency keeps moving while the circuit is still
+  building up to its full response.
+
+  FORMAT.md (ai_generated/FORMAT.md#L85-L86): the SWEEP row now documents
+  SWEEP(<v_min> <v_max> <f_min> <f_max>) and gives the full formula. I also
+  removed the "(planned)" labels from SIN and SWEEP, since both work now.
+  Current sources are still marked as planned, because they're parsed but don't
+  have a stamp yet.
+
+  The test suite reports 5/6 passed. The one failure is still
+  resistor_SIN_source_test.pycir: its @sim_time of 1 µs ends on a zero crossing,
+  so change it to 0.25us for the 5 mA peak.
+
+> ok, can you do another time analysis and tell me what the general O value is
+  for an increasing component and decreasing sime time size is?
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Overall, the runtime grows as:
+
+  O( (sim_time / time_step) × f(n) ), where n is the number of components
+
+  - Shrinking the time step: O(1/dt), a straight line. Halving @time_step
+    doubles the runtime, whatever the circuit.
+  - Adding components: f(n) changes with circuit size. It's about O(n) for small
+    circuits, about O(n²) at around a thousand components, and heads towards
+    O(n³) beyond that.
+
+  All of these timings are single-threaded. main.py (main.py#L2) now sets
+  "OPENBLAS_NUM_THREADS" correctly, so they match what you'll see when you run
+  the program.
+
+  A) More components, with 400 time steps each:
+
+  ┌────────────┬─────────────────┬───────────────┬─────────────────────────┐
+  │ Components │ Matrix unknowns │ Time per step │ Growth vs. previous row │
+  ├────────────┼─────────────────┼───────────────┼─────────────────────────┤
+  │ 18         │ 13              │ 0.021 ms      │                         │
+  ├────────────┼─────────────────┼───────────────┼─────────────────────────┤
+  │ 63         │ 43              │ 0.071 ms      │ ~n^1.0                  │
+  ├────────────┼─────────────────┼───────────────┼─────────────────────────┤
+  │ 123        │ 83              │ 0.135 ms      │ ~n^0.95                 │
+  ├────────────┼─────────────────┼───────────────┼─────────────────────────┤
+  │ 243        │ 163             │ 0.321 ms      │ ~n^1.3                  │
+  ├────────────┼─────────────────┼───────────────┼─────────────────────────┤
+  │ 483        │ 323             │ 1.11 ms       │ ~n^1.8                  │
+  ├────────────┼─────────────────┼───────────────┼─────────────────────────┤
+  │ 963        │ 643             │ 4.72 ms       │ ~n^2.1                  │
+  └────────────┴─────────────────┴───────────────┴─────────────────────────┘
+
+  Why the growth rate changes: each step does three kinds of work, and a
+  different one is the biggest cost at each size.
+  - Python loops over the components (stamping, updating the capacitors and
+    inductors, recording outputs) cost O(n). That's most of the time for small
+    circuits, so they grow in a straight line.
+  - Creating and filling the n×n matrix is O(n²). It becomes noticeable at a few
+    hundred unknowns.
+  - The numpy solve is O(n³), but it runs in fast compiled code, so it only
+    starts to dominate at several hundred unknowns. At 643 unknowns it's already
+    most of each step, which is why the growth reaches about n^2.1 there. Much
+    larger circuits would approach n³.
+
+  B) Smaller time step, with 124 components and 20 µs of simulated time:
+
+  ┌───────────┬────────┬─────────┬──────────┐
+  │ Time step │ Steps  │  Total  │ Per step │
+  ├───────────┼────────┼─────────┼──────────┤
+  │ 40 ns     │ 500    │ 0.067 s │ 0.134 ms │
+  ├───────────┼────────┼─────────┼──────────┤
+  │ 10 ns     │ 2,000  │ 0.275 s │ 0.137 ms │
+  ├───────────┼────────┼─────────┼──────────┤
+  │ 2.5 ns    │ 8,000  │ 1.09 s  │ 0.136 ms │
+  ├───────────┼────────┼─────────┼──────────┤
+  │ 1.25 ns   │ 16,000 │ 2.53 s  │ 0.158 ms │
+  └───────────┴────────┴─────────┴──────────┘
+
+  The cost per step stays the same whatever the time step, so the total depends
+  only on how many steps there are: sim_time / time_step. The jump to 0.158 ms
+  in the last row is probably noise, or the output lists getting large (the
+  program keeps every step's results). It isn't a trend.
+
+  Rules of thumb for your files:
+  - Halving @time_step, or doubling @sim_time: 2× the time.
+  - Doubling the number of components:
+    - under ~250 components: about 2× the time
+    - around 250–500: about 3–4×
+    - around 1,000: about 4×, rising towards 8× for much larger circuits
+  - Combined: the stress test (364 components) with a 4× smaller time step and
+    4× the sections ends up about 4 × ~3.5 ≈ 14× slower than the 30-section
+    version: 1.1 s → 14.5 s.
+
+> ok, the last thing i want to do before going to bed is add the ability to put
+  custom axes on the plot outputs, and combine mutiple plots onto one combined
+  plot with different color labels
+
+● Here's a design that keeps your existing files working, followed by the code
+  for load.py and output.py. If you'd rather I make the edits myself so you can
+  get to bed, just say so.
+
+  The syntax
+
+  A new @plot: <title> line starts a combined graph. Every @output after it is
+  drawn on that graph, each line in its own colour with a legend, until the next
+  @plot. Outputs that come before any @plot line still get their own graph
+  each, like now.
+
+  #sim
+  @time_step: 1us
+  @sim_time: 20ms
+  @output_type: plot
+  @xlim: 5ms, 15ms
+  @plot: RLC voltages
+  @ylabel: Voltage (V)
+  @ylim: -3, 3
+  @output: voltage, in
+  @output: voltage, 2
+  @plot: Inductor current
+  @output: current, L1
+
+  ┌───────────────┬─────────────┬───────────────────────────────────────────┐
+  │    Setting    │ Applies to  │                  Meaning                  │
+  ├───────────────┼─────────────┼───────────────────────────────────────────┤
+  │ @plot:        │             │ Starts a new combined graph with this     │
+  │ <title>       │             │ title                                     │
+  ├───────────────┼─────────────┼───────────────────────────────────────────┤
+  │ @ylabel:      │ The current │ Custom y-axis label                       │
+  │ <text>        │  @plot      │                                           │
+  ├───────────────┼─────────────┼───────────────────────────────────────────┤
+  │ @ylim: <min>, │ The current │ Y-axis range. SI prefixes work: -5m, 5m   │
+  │  <max>        │  @plot      │                                           │
+  ├───────────────┼─────────────┼───────────────────────────────────────────┤
+  │ @xlim: <min>, │ All graphs  │ Time range to show. It's shared because   │
+  │  <max>        │             │ the graphs all use the same time axis.    │
+  └───────────────┴─────────────┴───────────────────────────────────────────┘
+
+  1. load.py: parsing
+
+  At the top of parse_lines, next to current_block = None, add:
+
+      current_plot = None
+
+  In the #sim section, replace the elif sim_var == "output": branch with the
+  branches below. Keep the final else: settings[sim_var] = ... after them.
+
+                  elif sim_var == "output":
+                      if "outputs" not in settings:
+                          settings["outputs"] = []
+                          settings["plots"] = []
+                      settings["outputs"].append([v.strip() for v in
+  line_list[1].split(",")])
+                      index = len(settings["outputs"]) - 1
+                      if current_plot is None:
+                          settings["plots"].append({"title": None, "outputs":
+  [index]})  # its own graph, like before
+                      else:
+                          current_plot["outputs"].append(index)
+                  elif sim_var == "plot":
+                      if "outputs" not in settings:
+                          settings["outputs"] = []
+                          settings["plots"] = []
+                      current_plot = {"title": line_list[1], "outputs": []}
+                      settings["plots"].append(current_plot)
+                  elif sim_var in ["ylabel", "ylim"]:
+                      if current_plot is None:
+                          raise ValueError(f"Line {i + 1}: @{sim_var} must come
+  after a @plot line")
+                      if sim_var == "ylabel":
+                          current_plot["ylabel"] = line_list[1]
+                      else:
+                          current_plot["ylim"] = read_range(line_list[1], i)
+                  elif sim_var == "xlim":
+                      settings["xlim"] = read_range(line_list[1], i)
+
+  Then add this helper function above parse_lines:
+
+  def read_range(text, i):
+      parts = [parse_value(v.strip()) for v in text.split(",")]
+      if len(parts) != 2 or parts[0] >= parts[1]:
+          raise ValueError(f"Line {i + 1}: a range needs two values, smallest
+  first, like '-5, 5'")
+      return parts
+
+  2. output.py: plotting
+
+  Replace plot_results with:
+
+  def plot_results(settings, times, values, path):
+      plots = [p for p in settings["plots"] if len(p["outputs"]) > 0]  # skip a
+  @plot with no outputs
+      fig, axes = plt.subplots(len(plots), 1, sharex=True, squeeze=False)
+      for p in range(len(plots)):
+          plot = plots[p]
+          ax = axes[p][0]
+          for i in plot["outputs"]:
+              ax.plot(times, values[i], label=label(settings["outputs"][i]))  #
+  matplotlib picks a new colour per line
+          if "ylabel" in plot:
+              ax.set_ylabel(plot["ylabel"])
+          elif len(plot["outputs"]) == 1:
+              ax.set_ylabel(label(settings["outputs"][plot["outputs"][0]]))
+          if plot["title"] is not None:
+              ax.set_title(plot["title"])
+          if len(plot["outputs"]) > 1:
+              ax.legend()
+          if "ylim" in plot:
+              ax.set_ylim(plot["ylim"])
+          ax.grid(True)
+      if "xlim" in settings:
+          axes[-1][0].set_xlim(settings["xlim"])
+      axes[-1][0].set_xlabel("Time (s)")
+      fig.tight_layout()
+      fig.savefig(path)
+      plt.show()
+
+  Notes
+
+  - Colours and legend: matplotlib gives each line on a graph a new colour
+    automatically, and label= plus ax.legend() adds the key. The label text
+    comes from your existing label() function, for example V(2) [V].
+  - Combined graphs have no y-axis label by default. The legend says what each
+    line is. Add @ylabel if you want one.
+  - Mixing volts and amps on one graph works, but a 0.1 A current next to a 3 V
+    voltage will look flat. Keep currents and voltages on separate graphs unless
+    they're similar in size.
+  - Why @xlim is shared: the graphs are created with sharex=True, so the time
+    range is the same for all of them. Setting it on the bottom graph sets it
+    everywhere, which is why it's a global setting rather than per-graph.
+  - Nothing else changes: the summary print, the results CSV and the test runner
+    still use settings["outputs"]. Old files without @plot behave exactly as
+    before.
+
+  When it's in, RLC_SWEEP_test.pycir with the #sim block above makes a good
+  test. It shows the input sweep and the capacitor voltage on one graph, zoomed
+  in on the resonance around 9 ms.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\output.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+> ok, can you make a version of the RLC_SWEEP_test.pycir test that graphs
+  voltage as a function of amperage or something like that to test it out, as
+  well as maybe add a combined plot as well
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Combined plots already work with your code, but voltage-vs-current plots need
+  a new @x_axis setting inside a @plot. I'll write the test file and try the
+  change on scratch copies first, so you can check the graph before anything is
+  added. · summary
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● I added tests/RLC_SWEEP_xy_test.pycir. It has four graphs: two combined graphs
+  against time, and two that plot voltage against current. Plotting against
+  current needs the small code change below; I tested it on scratch copies of
+  your files and rendered the result.
+
+  What the graphs show:
+  1. Input and capacitor voltage on one graph, in two colours with a legend,
+     zoomed in to 7–11 ms with @xlim. The capacitor voltage grows to about 2.9 V
+     at resonance from a 1 V input.
+  2. Inductor current against time, peaking at about 0.09 A around 9 ms.
+  3. Input voltage against current: a stack of ellipses that flatten towards a
+     slanted line at resonance. There the circuit behaves like the 10 Ω resistor
+     alone, so voltage and current are in step.
+  4. Capacitor voltage against current: rings of ellipses. A capacitor's voltage
+     is always a quarter-cycle behind its current, so this is always an
+     ellipse. The ring is biggest at resonance.
+
+  Your existing plot files (RLC_SWEEP_test.pycir and
+  transmission_line_test.pycir) still render the same with the new code.
+
+  Code to add
+
+  load.py: add this branch just before elif sim_var in ["ylabel", "ylim"]:. It
+  adds the x-axis quantity as a hidden extra output, so the solver records it:
+
+                  elif sim_var == "x_axis":
+                      if current_plot is None:
+                          raise ValueError(f"Line {i + 1}: @x_axis must come
+  after a @plot line")
+                      settings["outputs"].append([v.strip() for v in
+  line_list[1].split(",")])
+                      current_plot["x"] = len(settings["outputs"]) - 1
+
+  output.py: replace plot_results with:
+
+  def plot_results(settings, times, values, path):
+      plots = [p for p in settings["plots"] if len(p["outputs"]) > 0]  # skip a
+  @plot with no outputs
+      custom_x = False
+      for plot in plots:
+          if "x" in plot:
+              custom_x = True
+      # graphs can only share one time axis if none of them uses a custom x axis
+      fig, axes = plt.subplots(len(plots), 1, sharex=not custom_x,
+  squeeze=False, figsize=(7, 2.5 * len(plots) + 1))
+      for p in range(len(plots)):
+          plot = plots[p]
+          ax = axes[p][0]
+          if "x" in plot:
+              xs = values[plot["x"]]
+              ax.set_xlabel(label(settings["outputs"][plot["x"]]))
+          else:
+              xs = times
+              ax.set_xlabel("Time (s)")
+              if "xlim" in settings:
+                  ax.set_xlim(settings["xlim"])
+          for i in plot["outputs"]:
+              ax.plot(xs, values[i], label=label(settings["outputs"][i]))  #
+  matplotlib picks a new colour per line
+          if "ylabel" in plot:
+              ax.set_ylabel(plot["ylabel"])
+          elif len(plot["outputs"]) == 1:
+              ax.set_ylabel(label(settings["outputs"][plot["outputs"][0]]))
+          if plot["title"] is not None:
+              ax.set_title(plot["title"])
+          if len(plot["outputs"]) > 1:
+              ax.legend()
+          if "ylim" in plot:
+              ax.set_ylim(plot["ylim"])
+          ax.grid(True)
+      fig.tight_layout()
+      fig.savefig(path)
+      plt.show()
+
+  What changed in plot_results, and why:
+  - The x data: each graph now plots against either times or the chosen output's
+    values.
+  - sharex: graphs can't share one x-axis if some show time and others show
+    current, so sharex is switched off whenever a graph uses @x_axis.
+  - @xlim: it's now applied to each time graph separately, and it doesn't touch
+    the voltage-against-current graphs.
+  - figsize: the window gets taller as you add graphs, so four of them aren't
+    squashed.
+
+  Two things you'll notice:
+  - Extra output lines: each @x_axis counts as an output, so I(L1) shows up a
+    few more times in the printed summary and the results CSV. That's harmless,
+    but you could skip repeats later.
+  - @xlim only zooms the time graphs. The voltage-against-current graphs show
+    the whole 20 ms run, which is why graph 3 looks so dense. Limiting those to
+    a time window too would be a good next feature.
+
+  The file runs on your current code as well. The @x_axis lines just get stored
+  and ignored, so those two graphs plot against time until you add the code.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\RLC_SWEEP_xy_test.pycir in the IDE. This may or may
+  not be related to the current task.</ide_opened_file>
+
+> is it possible to add a @plot_color option or manually specify the color of a
+  plot, combined or solo?
+
+● Yes. The simplest way is a @color line that applies to the @output just above
+  it, which works the same on a graph of its own or a combined one:
+
+  @plot: Input vs capacitor voltage
+  @output: voltage, in
+  @color: black
+  @output: voltage, 2
+  @color: #e07020
+  @plot: Inductor current
+  @output: current, L1
+  @color: tab:green
+
+  Outputs without a @color keep matplotlib's automatic colours. Any colour
+  format matplotlib accepts works:
+  - names: red, black
+  - matplotlib's default palette: tab:blue, tab:orange and so on
+  - hex: #e07020
+  - shades of grey as a number from 0 (black) to 1 (white): 0.5
+
+  The # in a hex colour is safe here. The line still starts with @, so your
+  parser won't mistake it for a block header.
+
+  load.py
+
+  At the top, with the other import:
+
+  from matplotlib.colors import is_color_like
+
+  Next to current_plot = None:
+
+      last_output = None
+
+  In the output branch, after the index = ... line:
+
+                      last_output = index
+
+  Then a new branch next to the others in #sim:
+
+                  elif sim_var == "color":
+                      if last_output is None:
+                          raise ValueError(f"Line {i + 1}: @color must come
+  after an @output line")
+                      if not is_color_like(line_list[1]):
+                          raise ValueError(f"Line {i + 1}: '{line_list[1]}' is
+  not a colour matplotlib knows")
+                      if "colors" not in settings:
+                          settings["colors"] = {}
+                      settings["colors"][last_output] = line_list[1]
+
+  output.py
+
+  In plot_results, change the ax.plot line to:
+
+              ax.plot(xs, values[i], label=label(settings["outputs"][i]),
+  color=settings.get("colors", {}).get(i))
+
+  Why it's built this way
+
+  - Why a separate last_output variable: each @x_axis line also adds an output,
+    so "the newest output" isn't always the line being drawn. If you used that,
+    a @color placed after @x_axis would colour the hidden x-axis output and have
+    no visible effect. last_output only changes on a real @output line.
+  - color=None means automatic. The .get(i) returns None for an output without a
+    @color, and matplotlib then picks the next colour in its usual order. Old
+    files don't need changing.
+  - Checking the colour while parsing: a typo like @color: bleu fails at load
+    time with the line number, instead of crashing in matplotlib after the whole
+    simulation has run.
+  - Same colour twice on one graph: nothing stops it, and the legend would then
+    show two identical colours.
+
+  If you also want to choose the line style (dashed, dotted), the same pattern
+  works with a @style line and matplotlib's linestyle= argument.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\RLC_SWEEP_xy_test.pycir in the IDE. This may or may
+  not be related to the current task.</ide_opened_file>
+
+> ok, last thing: can we add constant current sources?
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Your parser already handles I lines, so this only needs a stamp file and two
+  small branches in solver.py; I'm running the code on a patched copy next.
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+> or current sources, they should support SIN and SWEEP
+
+● That's already covered: current sources use the same source_value function as
+  voltage sources, so DC, SIN and SWEEP all work for them. In the check above,
+  I1, 0, a, SIN(0 1m 1k) into a 1 kΩ resistor gave exactly 1.0 V at the sine's
+  peak (1 mA × 1 kΩ). SWEEP takes the same path, so it works too.
+
+  Code to add
+
+  1. A new file, components/current_source.py:
+
+  from components.source import source_value
+
+  def stamp(A, b, comp, node_index, t, sim_time):
+      # current flows from node+ through the source to node- (SPICE convention),
+      # so it is pulled out of node+ and pushed into node-
+      I = source_value(comp, t, sim_time)   # handles DC, SIN and SWEEP
+      comp["i_now"] = I                     # saved so get_output can report it
+      ia = node_index.get(comp["nodes"][0])
+      ib = node_index.get(comp["nodes"][1])
+      if ia is not None:
+          b[ia] -= I
+      if ib is not None:
+          b[ib] += I
+
+  2. solver.py: three small changes.
+
+  - Add current_source to the import on line 1:
+  from components import resistor, capacitor, inductor, source, current_source
+  - Add a branch in build_matrix:
+          elif components[i]["type"] == "I":
+              current_source.stamp(A, b, components[i], node_index, t, sim_time)
+  - Add a case in get_output's current section, next to the L and C ones:
+          if comp["type"] == "I":
+              return comp["i_now"]
+
+  Leave index_sources alone. A current source doesn't get its own row in the
+  matrix like a voltage source does, because its current is already known. It
+  only adds or subtracts that current at its two nodes, in b.
+
+  Two new test files, checked on a patched copy of the solver
+
+  File: current_source_RC_test.pycir (tests/current_source_RC_test.pycir)
+  What it checks: 1 mA charging an RC circuit for one time constant (1 ms)
+  Expected: V(out) = 0.6321 V
+  Got: 0.6319 V
+  ────────────────────────────────────────
+  File: current_and_voltage_source_test.pycir
+    (tests/current_and_voltage_source_test.pycir)
+  What it checks: 10 V source and 2 mA current source feeding the same node
+  Expected: V(a) = 6 V, V1 supplies 4 mA
+  Got: 6.000 V, 4.000 mA
+
+  Both have #expect blocks. Until the code above is in, both will show as ERROR
+  in the test runner; afterwards they should pass.
+
+  Direction: I1, 0, out, DC 1m pushes 1 mA into out, and the current reported
+  for I1 is +1 mA. That matches the FORMAT.md example and SPICE. If you get the
+  nodes the wrong way round, the voltages come out negative.
+
+  Watch for: a node with nothing attached but a current source and capacitors,
+  such as I1 feeding a capacitor with no resistor to ground. Nothing removes the
+  charge, so the voltage climbs forever. Real circuits behave that way too, so
+  it's physically correct, but it can look like a bug.
+
+  Once this is in, you can remove the "(planned)" label from the I row in
+  FORMAT.md, or I can do that for you.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+
+> ok, go ahead and update docs with all the new implementations
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● The docs are next, but first: most of the tests are failing right now with
+  NameError: name 'source' is not defined (1/8 passed). Let me find where that
+  comes from.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● solver.py still calls source.stamp(...) after the rename to voltage_source.py,
+  so any voltage-source circuit crashes; I'll document the rest of the code
+  next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I've updated FORMAT.md (ai_generated/FORMAT.md) with everything that's now
+  implemented. You still need to fix one line before the tests will run again.
+
+  The fix: you renamed source.py to voltage_source.py, but solver.py:35
+  (solver.py#L35) still calls source.stamp(...). Change it to
+  voltage_source.stamp(...). Until then, every circuit with a voltage source
+  crashes with NameError: name 'source' is not defined. Right now only 1 of the
+  8 tests with #expect blocks passes: the one that uses only a current source.
+
+  What changed in FORMAT.md:
+  - Current sources:
+    - The "(planned)" label is gone from the I row.
+    - A new table explains what a positive current means for each kind of part.
+      Resistors, capacitors and inductors: current flows from node+ to node-.
+      Voltage sources: positive means the source is supplying power. Current
+      sources: the SPICE convention, pushing current into node-.
+  - Source specs (section 5):
+    - The section now says voltage and current sources take the same specs.
+    - SWEEP's arguments are renamed from v_min/v_max to min/max, since for a
+      current source they're amps.
+    - There are new notes on the source rules: keywords work in any case, SIN
+      takes 3 or 4 arguments and SWEEP exactly 4, why SWEEP's formula has to add
+      up the frequency over time, and how small the time step should be for
+      sine sources.
+  - Plot settings: a new section 7a covers @plot, @x_axis, @ylabel, @ylim, @xlim
+    and @color. It explains how outputs are grouped into graphs, which settings
+    must come after which, and that @xlim doesn't apply to
+    voltage-against-current graphs. There's an example #sim block too.
+  - Error list: I added the new checks your parser now makes: bad source specs,
+    plot settings in the wrong place, bad ranges, and unknown colours.
+  - Examples: I added the current-plus-voltage-source test, worked out by hand,
+    and a pointer to RLC_SWEEP_xy_test.pycir.
+  - One fix: the results file is a .csv, not a .txt.
+
+  @plot_file and @results_file are still marked "(planned)", since your parser
+  doesn't read them yet.
+
+  The error list in section 9 also still includes checks the parser doesn't do
+  yet. These were there before tonight's work: a wrong number of fields on a
+  component line, duplicate names, a missing ground node, and outputs that name
+  a node or component that doesn't exist. They'd be good ones to add next.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\complex_branching_test_results.csv in the IDE. This may or
+  may not be related to the current task.</ide_opened_file>
+
+> ok, now make me a pycir file that creates some really cool plots, make them
+  colorful and whatnot, and also make the circuit sort of complicated so that
+  it acts as a mini stress test on the whole program as well
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The rename is fixed. 7 of the 8 tests with #expect blocks pass; the eighth is
+  the SIN test with the 1 µs @sim_time from before. Now the showcase circuit:
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● The graphs look good, and the run took 2.7 s (30,000 steps, 82 components).
+  The Lissajous figure came out nearly flat, though, so I'll try a few phase
+  values to get a fuller shape.
+
+  Read 2 files, ran 2 shell commands (ctrl+o to expand)
+
+● I made tests/showcase_stress_test.pycir. It puts four separate circuits in one
+  file: 82 components and 5 sources (one SWEEP, three SIN voltage sources and a
+  SIN current source). It runs 30,000 steps in 2.7 s and draws five
+  colour-coded graphs. I rendered them all to check.
+
+  ┌────────────────────┬────────────────────────────────────────────────────┐
+  │       Graph        │                   What it shows                    │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │                    │ One sweep drives three filters, each tuned to pass │
+  │ Resonator bank     │  a single frequency: 2 kHz, 5 kHz and 12 kHz. Each │
+  │ (red, gold, blue)  │  one swells in turn as the sweep passes its        │
+  │                    │ frequency, at about 4, 10 and 24 ms.               │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │ 20-section LC      │ The same sweep goes through a filter that only     │
+  │ ladder (grey       │ passes low frequencies. The output follows the     │
+  │ input, violet      │ input at about half its size, then dies away once  │
+  │ output)            │ the sweep passes ~8 kHz.                           │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │ Tank ringing up    │ A sine current source drives a parallel RLC        │
+  │ (green)            │ circuit at its resonant frequency (4 kHz), and the │
+  │                    │  voltage builds up over a few milliseconds.        │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │                    │ A 3 kHz sine against a 2 kHz sine. It draws the    │
+  │ Lissajous 3:2      │ classic pattern of loops crossing in the middle. I │
+  │ (magenta)          │  tried six phase values and kept the one with the  │
+  │                    │ fullest shape.                                     │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │ Tank spiral        │ The tank's voltage against its inductor current    │
+  │ (orange)           │ spirals outward from zero into a steady ellipse.   │
+  └────────────────────┴────────────────────────────────────────────────────┘
+
+  It exercises almost every feature:
+  - Sources: SWEEP and SIN voltage sources, plus a SIN current source.
+  - Components: all four component types, and gnd.
+  - Graphs: combined and single graphs, @x_axis, @ylabel, @ylim, and @color in
+    names, a grey value (0.75) and a matplotlib palette colour.
+
+  A limit of the simulator that this file shows up: the tank only reaches about
+  3.8 V, but the ideal answer is 5 V (10 mA × 500 Ω). The method your solver
+  uses to step through time (called backward Euler, from your capacitor and
+  inductor stamps) slightly drains energy out of anything that oscillates. At 4
+  kHz with a 1 µs step, that acts like an extra resistor in parallel with the
+  tank, which takes about a quarter off the amplitude.
+
+  The resonator peaks (0.76–0.89 V instead of about 1 V) are lower for the same
+  reason, and also because the sweep moves on before each filter fully rings up.
+
+  Fixing it: halving @time_step roughly halves the extra damping. The proper fix
+  is switching the capacitor and inductor stamps to a more accurate method
+  called the trapezoidal rule, which doesn't drain energy from oscillations.
+  It's a small change to the two stamp files and the update loop. I've noted it
+  in the file's comments, so the 3.8 V doesn't look like a mistake.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create
+  Project\PyCircuit\tests\showcase_stress_test.pycir in the IDE. This may or
+  may not be related to the current task.</ide_opened_file>
+
+> can we switch it to trapezoidal rule? as long as its not toocomplicated to
+  implement, it has to be feasible as a final project for a introductory python
+  course
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Your solver is set up in a way that makes this easy. I'll try the trapezoidal
+  version on scratch copies first, so I can show you real before-and-after
+  numbers.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Yes, it's very doable for an intro course. It only changes formulas inside
+  code you already have: both stamp files, plus the capacitor and inductor
+  updates in run_sim. Nothing else in the program changes. I tested it on
+  scratch copies first.
+
+  Results with each method:
+
+  ┌────────────────────────────┬───────┬───────────────────┬───────────────┐
+  │            Test            │ Exact │  Current method   │  Trapezoidal  │
+  │                            │       │ (backward Euler)  │               │
+  ├────────────────────────────┼───────┼───────────────────┼───────────────┤
+  │ Showcase tank amplitude    │ 5 V   │ 3.8 V             │ 5.0 V         │
+  ├────────────────────────────┼───────┼───────────────────┼───────────────┤
+  │ Showcase filters peaks (2k │ ~1 V  │ 0.86 / 0.89 /     │ 0.90 / 1.00 / │
+  │  / 5k / 12k)               │       │ 0.76              │  1.00         │
+  ├────────────────────────────┼───────┼───────────────────┼───────────────┤
+  │ RC, RL, divider, complex,  │       │ pass              │ pass (same    │
+  │ current-source tests       │       │                   │ values)       │
+  └────────────────────────────┴───────┴───────────────────┴───────────────┘
+
+  The tank and filters are now right on. The 2 kHz filter's 0.90 is the sweep
+  moving past it before it fully rings up, not a numerical error.
+
+  The DC and step tests give the same numbers with both methods. The leftover
+  0.03% error there comes from how the source switches on in the first step, not
+  from the method.
+
+  The idea
+
+  Your current method assumes the current or voltage stays fixed across each
+  step. The trapezoidal rule uses the average of the start and end of the step
+  instead. In practice, two things change:
+  - The conductance g is twice as big for a capacitor and half as big for an
+    inductor.
+  - Each part's equivalent current source also uses the previous step's value.
+    That means the inductor now needs to remember its previous voltage (v_prev),
+    the same way the capacitor does.
+
+  1. components/capacitor.py: change the first two lines
+
+  def stamp(A, b, comp, node_index, dt):
+      g = 2 * comp["value"] / dt
+      i_eq = g * comp["v_prev"] + comp["i_prev"]
+
+  2. components/inductor.py: change the first two lines
+
+  def stamp(A, b, comp, node_index, dt):
+      g = dt / (2 * comp["value"])
+      i_eq = comp["i_prev"] + g * comp["v_prev"]
+
+  The rest of both stamp files stays the same, signs included.
+
+  3. solver.py: in run_sim
+
+  At the start, around line 63, give inductors a v_prev too:
+
+          elif components[i]["type"] == "L":
+              components[i]["i_prev"] = 0.0
+              components[i]["v_prev"] = 0.0
+
+  In the update loop, around lines 72–77, replace the capacitor and inductor
+  updates:
+
+              if components[i]["type"] == "C":
+                  v_now = node_1_voltage - node_2_voltage
+                  g = 2 * components[i]["value"] / dt
+                  components[i]["i_prev"] = g * (v_now -
+  components[i]["v_prev"]) - components[i]["i_prev"]
+                  components[i]["v_prev"] = v_now
+              elif components[i]["type"] == "L":
+                  v_now = node_1_voltage - node_2_voltage
+                  g = dt / (2 * components[i]["value"])
+                  components[i]["i_prev"] = components[i]["i_prev"] + g * (v_now
+  + components[i]["v_prev"])
+                  components[i]["v_prev"] = v_now
+
+  Order matters here. Each new current uses the old i_prev and v_prev, so work
+  out the current first and only then overwrite v_prev. It's the same rule you
+  already follow for the capacitor.
+
+  Nothing else changes: get_output still returns i_prev for both, and the
+  voltage and current sources are untouched.
+
+  Where the formulas come from (useful for your write-up)
+
+  ┌───────────┬──────────────────┬──────────────────────────────────────────┐
+  │           │  Rule for the    │           Trapezoidal version            │
+  │           │       part       │                                          │
+  ├───────────┼──────────────────┼──────────────────────────────────────────┤
+  │ Capacitor │ i = C · dv/dt    │ i_now = (2C/dt)·(v_now − v_prev) −       │
+  │           │                  │ i_prev                                   │
+  ├───────────┼──────────────────┼──────────────────────────────────────────┤
+  │ Inductor  │ v = L · di/dt    │ i_now = i_prev + (dt/2L)·(v_now +        │
+  │           │                  │ v_prev)                                  │
+  └───────────┴──────────────────┴──────────────────────────────────────────┘
+
+  Rearrange each one into "conductance × v_now + a known current". The
+  conductance part is the g that goes into A, and the known current is the i_eq
+  that goes into b. That's exactly what the two stamps do.
+
+  Things to know
+
+  - Same speed: the matrix is the same size, so runtime doesn't change.
+  - A known quirk: if a capacitor or inductor current ever zigzags up and down
+    by a small amount every single step, it's this method's known weak spot. It
+    usually shows up right after a sudden jump in a circuit with almost no
+    resistance. None of your test files trigger it. If one ever does, halving
+    @time_step or adding a little series resistance calms it down.
+
+  Once it's in, I can update the showcase file's comment about the 3.8 V tank,
+  and the FORMAT.md notes if you want.
+
+> <ide_opened_file>The user opened the file
+  c:\Users\fredb\Documents\CSCI128\Create Project\PyCircuit\solver.py in the
+  IDE. This may or may not be related to the current task.</ide_opened_file>
+  ⎿  [Image #1]
+
+> is this what the showcase is sopposed too look like?
+
+● The resonator bank, tank and spiral are exactly what's expected now: about 1 V
+  filter peaks, a 5 V tank, and a spiral reaching 0.126 A, which matches 5 V
+  divided by the inductor's impedance at 4 kHz.
+
+  The ladder graph is the one that changed in a way I didn't predict. It now has
+  bursts that keep going after ~15 ms, where before it went flat. I'll check
+  whether that's real circuit behaviour or a numerical artefact, by rerunning at
+  a 4× smaller time step: real behaviour won't change, an artefact will.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+● Yes, that's what it should look like now, and it shows the trapezoidal change
+  is working.
+
+  Matches the ideal answers:
+  - Resonator bank: the 5 kHz and 12 kHz filters now reach about 1 V, the full
+    input, at resonance. The 2 kHz one peaks a little lower because the sweep
+    moves past it before it fully rings up.
+  - Tank: it builds up to the full 5 V (10 mA × 500 Ω). It used to stop at 3.8
+    V.
+  - Spiral: it reaches about ±0.126 A, which is 5 V divided by the inductor's
+    impedance at 4 kHz.
+  - Lissajous: unchanged, as expected. It only uses resistors and capacitors,
+    which the old method already handled fine at those frequencies.
+
+  The ladder's bursts after ~15 ms are real, not a bug. I checked by rerunning
+  the ladder at a 4× smaller time step (0.25 µs instead of 1 µs). The size of
+  the bursts in each 2 ms window matched to within 0.0001 V. A numerical
+  artefact would have changed with the time step; this didn't.
+
+  What's happening: as the sweep passes through the ladder's cutoff around 8
+  kHz, it sets off the ladder's own natural resonances just below the cutoff.
+  Each section only has 0.1 Ω of loss, so those resonances fade slowly. Several
+  of them at slightly different frequencies beat against each other, which makes
+  the bursts. Above the cutoff, the ladder blocks almost all of the new input.
+
+  The old method's extra damping was quietly smothering that ringing, which is
+  why the graph used to go flat. Seeing it now is a nice example of the more
+  accurate method showing real behaviour the old one hid.
+
+  I updated the file's header comments to match. The tank now says it reaches 5
+  V and about 0.126 A, the ladder description explains the bursts, and the
+  component count is corrected to 82. I didn't change your plot titles or
+  anything else in the file.

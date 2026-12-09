@@ -1,0 +1,19 @@
+* Constant current source charging an RC: 1 mA pushed into node out
+* (SPICE convention: current flows from node+ through the source to node-,
+*  so "I1, 0, out" pushes current INTO out.)
+* V(out) = I*R * (1 - e^(-t/RC)) = 1m * 1k * (1 - e^-1) = 0.6321 V at t = RC = 1 ms
+* Settles at I*R = 1 V.
+#circuit
+I1, 0, out, DC 1m
+R1, out, 0, 1k
+C1, out, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 1ms
+@output_type: value
+@output: voltage, out
+@output: current, I1
+@output: current, R1
+#expect
+@value: 0.6321
+@tolerance: 1%

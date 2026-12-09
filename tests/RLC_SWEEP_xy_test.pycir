@@ -1,0 +1,33 @@
+* RLC SWEEP with combined and X-Y plots (same circuit as RLC_SWEEP_test.pycir)
+* f0 = ~5.03 kHz, Q = ~3.2. The sweep passes resonance at about t = 9 ms.
+* Plot 1: input and capacitor voltage on one graph, zoomed in on the resonance.
+* Plot 2: inductor current against time.
+* Plot 3: V(in) against I(L1). Off resonance the circuit shifts the current out of
+*         phase with the voltage, so this traces ellipses. At resonance the circuit acts
+*         like the 10 ohm resistor alone, so the ellipse flattens to a straight line, slope 10 V/A.
+* Plot 4: capacitor voltage against I(L1). A capacitor's voltage is always 90 degrees
+*         behind its current, so this is always an ellipse; it is largest at resonance.
+#circuit
+V1, in, 0, SWEEP(-1 1 1k 10k)
+R1, in, 1, 10
+L1, 1, 2, 1m
+C1, 2, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 20ms
+@output_type: plot
+@xlim: 7ms, 11ms
+@plot: Input vs capacitor voltage
+@ylabel: Voltage (V)
+@output: voltage, in
+@output: voltage, 2
+@plot: Inductor current
+@ylabel: Current (A)
+@output: current, L1
+@plot: Input voltage vs current
+@x_axis: current, L1
+@output: voltage, in
+@color: magenta
+@plot: Capacitor voltage vs current
+@x_axis: current, L1
+@output: voltage, 2

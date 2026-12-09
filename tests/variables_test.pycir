@@ -1,0 +1,26 @@
+* Variables and expressions: an RC low-pass filter designed from its cutoff frequency
+* $C is worked out from $R and $fc, so changing $fc re-tunes the whole filter.
+* The input sine peaks at a quarter of a cycle, 0.25/$fc.
+$R = 1k
+$fc 1.5kHz
+$C = 1/(2*pi*$R*$fc)
+$dt = {1/($fc*200)}
+#circuit
+V1, in, 0, SIN(0 1 $fc)
+R1, in, out, $R
+C1, out, 0, $C
+R2, out, 0, {100*$R}
+#sim
+@time_step: $dt
+@sim_time: {20/$fc}
+@output_type: value
+@output: voltage, out
+@output: frequency, voltage, out
+#expect
+@check: frequency, voltage, out
+@value: $fc
+@tolerance: 0.1%
+@check: voltage, in
+@at: {0.25/$fc}
+@value: {2 - 1}
+@tolerance: 0.1%

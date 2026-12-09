@@ -1,0 +1,13 @@
+* RC charging: tau = R*C = 1k * 1u = 1ms
+#circuit
+V1, in, 0, DC 5
+R1, in, out, 1k
+L1, out, 0, 1
+#sim
+@time_step: 1us
+@sim_time: 1ms
+@output_type: plot
+@output: current, L1
+#expect
+@value: 3.1606m
+@tolerance: 1%

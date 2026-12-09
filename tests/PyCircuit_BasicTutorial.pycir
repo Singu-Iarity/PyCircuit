@@ -1,0 +1,85 @@
+* this is a demo file that ive included in here specifically for the final project autograder.
+* it is functionally the same as the RC_test_plot.pycir file, but this has an extended simulation time of 5ms and includes a label for the outputted chart.
+* If you would like to see the result of the built in test program that I AI-Generated for the program, on the first input,
+* run the run_tests.py file as main, or run the main.py file, and when it asks for a filepath or first line, just input: test
+* (just the word, with no quotes or comma) and it will run the test program and print the results.
+* i've also included comments below each line in the circuit that briefly explains what it does.
+* NOTE: comments (like these) are denoted with an * (asterisk) at the start of the line, which will make the compiler ignore the entire line
+* comments cannot be placed anywhere other than the start of a line, so inline comments are currently not supported.
+
+#circuit
+
+* "#" denotes the start of a "block," or an area where the compiler expects a certain type of code to be. 
+* In this case, "#circuit" tells the compiler to expect code that defines the main circuit of the program. 
+
+V1, in, 0, DC 5
+
+* This line defines a DC (constant-voltage) source. like every component line, it takes exactly 4 fields: Name/Type, input/positive node, output/negative node, and type and value, respectively.
+* type and value ARE NOT separated by commas, they are space-separated and count as one field. if the type needs multiple values, they go inside parentheses immediately after the type, also separated by SPACES (not commas), e.g SIN(0 5 1k)
+* In this case, it takes the name "V1," the "V" tells the compiler that this is a voltage source, the input node is "in," the output node is "0" (the compiler interprets 0 or "gnd" as ground, a node that is always 0V),
+* "DC" defines this as a constant voltage source, and "5" tells it that it has a value of 5 volts. 
+
+R1, in, out, 1k
+
+* This is a resistor (as denoted by the "R" type in the name "R1") with "in" as its input node (that means that R1's input is now connected to the input/positive side/node of V1),
+* "out" as its output node, and it has a value of 1k (1 kilo-ohm (1,000 ohms), the program can auto-interpret most SI suffixes automatically) ohms.
+* NOTE: every component takes 4 inputs, name/type, input node, output node, and value. for current and voltage sources, the value is the type and value together (like "DC 5").
+
+C1, out, 0, 1u
+
+* This is a capacitor of type "C", name "C1", input node "out" (this means that this is connected to the output node of R1), and and output node of "0" (recall that this is ground, or always 0V). 
+* NOTE: every circuit MUST be connected to ground (node 0 or gnd) somewhere, and every part of the circuit needs a path back to ground, otherwise the program can't solve it and will stop with an error.
+
+#sim
+
+* Like i mentioned earlier, "#" denotes a new "block," in this case the "#sim" block tells the compiler to expect code that defines the simulation parameters and output.
+* In this block, almost every parameter is denoted by an "@" directly before the name, then a colon at the end of the name before a space and the value.
+
+@time_step: 1us
+
+* "@time_step:" tells the simulation how much time is between each step in the simulation. Shorter times give more accurate results, but take longer to compute, and longer times give less accurate results, but compute faster.
+* NOTE: a good rule of thumb for deciding what to set the time step to in general (if you know what your @sim_time: is) is to divide the sim time by 1,000  (or 10,000 if you need more precision), or, if your circuit contains a SIN() or SWEEP() source, use time_step = 1 / (100 x frequency), or 1 / (1000 x frequency) for more precision, using the SIN() frequency or the end frequency of the SWEEP(). e.g. for a 1kHz sine, 1 / (100 x 1000) = 10us.
+
+@sim_time: 5ms
+
+* "@sim_time:" tells the simulation the total amount of time the program should simulate the circuit for. It should be greater than or equal to @time_step.
+* NOTE: a good rule of thumb for deciding the simulation time of the program (if you know what your @time_step, component amount is, and the time you're willing to wait) is: wait x @time_step / (components x 1us (1e-6)). 
+* NOTE 2: that 1us constant in the rule of thumb can be bigger or smaller depending on the compute power of your system/CPU. for reference my system uses an AMD Ryzen 7 9850X3D CPU.
+* the program is set to use 1 thread (line 2 of main.py) on purpose: for circuits under roughly 1,500 unknowns, using more threads actually makes it SLOWER, because coordinating the threads takes longer than the math itself.
+
+@output_type: plot
+
+* "@output_type:" specifies the desired output type of the program. in this case, we have selected "plot," which given the input parameters below, will create an interactive plot window and a .png of the plot in the root folder of the project. 
+* the other output types are "value," which outputs a sentence describing the value given the parameters, and "both," which will do both.
+
+@plot: RC Charging (tau = 1ms)
+* "@plot:" specifies the start of one plot optionally takes a string to set as the plot's title. all parameters for this plot go in the lines below until a new @plot is located, then it repeats for that plot.
+* NOTE: multiple plots are allowed
+@output: voltage, out
+
+* "@output:" takes two parameters: type, and location. type specifies which type of value to output, e.g "voltage" or "current," in this case voltage, and the location, or where to measure that value, in this case at the "out" node.
+* NOTE: when asking for voltage as an output, the location can be either a single node or two nodes. inputting a single node will output the voltage relative to ground, and two nodes will output the relative voltage between them, calculated as (V(node 1) - V(node 2)). to get the voltage across a component, use its two nodes, e.g. "@output: voltage, in, out" for R1.
+* NOTE 2: for current, the location must be a component (for now, future support for two nodes may be added).
+* NOTE 3: inside a @plot, multiple outputs can be specified, and they will be graphed together on the same x-axis. it may be helpful to recolor outputs that are on the same plot by putting an "@color: [color]" parameter, where [color] can be the simple name or matplotlib name of a color, hex code, or grays from 0 to 1 (black to white). 
+
+#expect
+
+* "#expect" is an OPTIONAL block that tells the program that the parameters below are to be used for testing/comparing the output(s) of the circuit against user-defined values, usually hand calculated values for components to make sure there are no errors in the simulation.
+
+@value: 4.966
+
+* "@value:" tells the program what value to expect at the end of the simulation for the type and location in the "@output" block. 
+* NOTE: for circuits that define multiple @output values, @value will be checked against the first @output in the #sim block. to test multiple values, use "@check:," which takes the same input format as @output.  
+
+@tolerance: 1%
+
+* "@tolerance:" defines the tolerance between the expected value in the @value or @check block and the actual value, and the program will output a PASS if the calculated value is within the tolerance, FAIL, if it is outside the tolerance, ERROR if it cannot calculate the value (very rare), or SKIP if the program does not contain an #expect block (SKIP only appears when running the automatic test program.) 
+* @tolerance can be defined a relative tolerance, where the program checks if the actual value is within x% of the expected value, denoted by a percent value, or absolute tolerance, denoted by just using a number without a percent, where the program will check if the actual value is within + or - x of the expected value.
+
+@at: 5ms
+
+* "@at:" is an OPTIONAL block that specifies when to check the value of the output inside the sim. it takes one parameter, the time to check the value in the simulation.
+* NOTE: the time must be greater than or equal to the time step but less than or equal to the sim time, and any value between time steps is rounded to the nearest time step.
+
+* Thats all! if you're interested in what else this project has to offer there is a full tutorial (DISCLOSURE: it was made by Claude, not me) test file located at "tests/PyCircuit_FullTutorial.pycir" that shows off every feature currently available in PyCircuit.
+* Thanks for trying out PyCircuit, it means a lot to me! I hope you enjoy at least playing around with the program and running some of the other included test cases, some of which plot some really interesting patterns and shapes.

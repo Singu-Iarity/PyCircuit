@@ -1,0 +1,16 @@
+* Voltage SWEEP into a series RLC circuit to see resonance
+* f0 = 1/(2*pi*sqrt(LC)) = 1/(2*pi*sqrt(1m * 1u)) = ~5.03 kHz,  Q = sqrt(L/C)/R = ~3.2
+* The sweep goes 1 kHz -> 10 kHz over 20 ms, so it passes f0 at about t = 9 ms.
+* Expect: I(L1) peaks near 0.1 A (= 1 V / 10 ohm) at resonance; V(2) across the
+* capacitor peaks around Q * 1 V and falls off as the frequency goes past f0.
+#circuit
+V1, in, 0, SWEEP(-1 1 1k 10k)
+R1, in, 1, 10
+L1, 1, 2, 1m
+C1, 2, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 20ms
+@output_type: plot
+@output: voltage, 2
+@output: current, L1

@@ -1,0 +1,14 @@
+* Project Proposal Test Case
+* name, node+, node-, value   (type from first letter; node 0 = ground)
+#circuit
+V1, in, 0, DC 10
+R1, in, 1, 10
+R2, 1, 0, 90
+#sim
+@time_step: 10us
+@sim_time: 20ms
+@output_type: value
+@output: current, R1
+#expect
+@value: 0.1
+@tolerance: 1%

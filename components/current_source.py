@@ -1,0 +1,11 @@
+from components.voltage_source import source_value
+
+def stamp(A, b, comp, node_index, t, sim_time):
+    I = source_value(comp, t, sim_time)
+    comp["i_now"] = I
+    ia = node_index.get(comp["nodes"][0])
+    ib = node_index.get(comp["nodes"][1])
+    if ia is not None:
+        b[ia] -= I
+    if ib is not None:
+        b[ib] += I

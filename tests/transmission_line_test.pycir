@@ -1,0 +1,111 @@
+* Lossy LC transmission line, 30 lumped sections (94 components, 63 matrix unknowns)
+* Each section: series L (1uH) + series loss R (0.1 ohm) + shunt C (1nF) to ground.
+*   Z0 = sqrt(L/C) = 31.6 ohm,  delay = 30 * sqrt(LC) = ~0.95 us one way
+* Mismatched on purpose: low source R (5 ohm) and high load R (500 ohm || 100pF),
+* so the 10 V step bounces back and forth, building up in a ringing staircase
+* that slowly settles toward 10 * 500 / (5 + 3 + 500) = 9.84 V.
+* Watch the wavefront arrive later at n15 and n30 than at n1.
+#circuit
+V1, src, 0, DC 10
+Rs, src, n0, 5
+L1, n0, m1, 1u
+Rl1, m1, n1, 0.1
+C1, n1, 0, 1n
+L2, n1, m2, 1u
+Rl2, m2, n2, 0.1
+C2, n2, 0, 1n
+L3, n2, m3, 1u
+Rl3, m3, n3, 0.1
+C3, n3, 0, 1n
+L4, n3, m4, 1u
+Rl4, m4, n4, 0.1
+C4, n4, 0, 1n
+L5, n4, m5, 1u
+Rl5, m5, n5, 0.1
+C5, n5, 0, 1n
+L6, n5, m6, 1u
+Rl6, m6, n6, 0.1
+C6, n6, 0, 1n
+L7, n6, m7, 1u
+Rl7, m7, n7, 0.1
+C7, n7, 0, 1n
+L8, n7, m8, 1u
+Rl8, m8, n8, 0.1
+C8, n8, 0, 1n
+L9, n8, m9, 1u
+Rl9, m9, n9, 0.1
+C9, n9, 0, 1n
+L10, n9, m10, 1u
+Rl10, m10, n10, 0.1
+C10, n10, 0, 1n
+L11, n10, m11, 1u
+Rl11, m11, n11, 0.1
+C11, n11, 0, 1n
+L12, n11, m12, 1u
+Rl12, m12, n12, 0.1
+C12, n12, 0, 1n
+L13, n12, m13, 1u
+Rl13, m13, n13, 0.1
+C13, n13, 0, 1n
+L14, n13, m14, 1u
+Rl14, m14, n14, 0.1
+C14, n14, 0, 1n
+L15, n14, m15, 1u
+Rl15, m15, n15, 0.1
+C15, n15, 0, 1n
+L16, n15, m16, 1u
+Rl16, m16, n16, 0.1
+C16, n16, 0, 1n
+L17, n16, m17, 1u
+Rl17, m17, n17, 0.1
+C17, n17, 0, 1n
+L18, n17, m18, 1u
+Rl18, m18, n18, 0.1
+C18, n18, 0, 1n
+L19, n18, m19, 1u
+Rl19, m19, n19, 0.1
+C19, n19, 0, 1n
+L20, n19, m20, 1u
+Rl20, m20, n20, 0.1
+C20, n20, 0, 1n
+L21, n20, m21, 1u
+Rl21, m21, n21, 0.1
+C21, n21, 0, 1n
+L22, n21, m22, 1u
+Rl22, m22, n22, 0.1
+C22, n22, 0, 1n
+L23, n22, m23, 1u
+Rl23, m23, n23, 0.1
+C23, n23, 0, 1n
+L24, n23, m24, 1u
+Rl24, m24, n24, 0.1
+C24, n24, 0, 1n
+L25, n24, m25, 1u
+Rl25, m25, n25, 0.1
+C25, n25, 0, 1n
+L26, n25, m26, 1u
+Rl26, m26, n26, 0.1
+C26, n26, 0, 1n
+L27, n26, m27, 1u
+Rl27, m27, n27, 0.1
+C27, n27, 0, 1n
+L28, n27, m28, 1u
+Rl28, m28, n28, 0.1
+C28, n28, 0, 1n
+L29, n28, m29, 1u
+Rl29, m29, n29, 0.1
+C29, n29, 0, 1n
+L30, n29, m30, 1u
+Rl30, m30, n30, 0.1
+C30, n30, 0, 1n
+Rload, n30, gnd, 500
+Cload, n30, 0, 100p
+#sim
+@time_step: 2ns
+@sim_time: 12us
+@output_type: plot
+@output: voltage, n1
+@output: voltage, n15
+@output: voltage, n30
+@output: current, L1
+@output: current, Cload

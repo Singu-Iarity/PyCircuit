@@ -1,0 +1,262 @@
+* ==========================================================================================
+*  PyCircuit hands-on tutorial
+* ==========================================================================================
+* This file is a guided tour of every feature of PyCircuit. It builds on the RC charging circuit
+* from the basic tutorial (tests/PyCircuit_BasicTutorial.pycir) and adds the rest of the program
+* around it: every component type, all four kinds of source, three subcircuits used four times,
+* four graphs, and an #expect block that checks ten different answers worked out by hand.
+*
+* To run it: run main.py, and when it asks for a filepath or first line, type
+*     tests/PyCircuit_FullTutorial.pycir
+* To run the built-in test program instead, type   test   (just the word, nothing else).
+*
+* What you will see when it runs:
+*   1. A summary of every measured value at the end of the simulation
+*   2. How many components were simulated, and how long it took
+*   3. A PASS or FAIL line for each check in the #expect block at the bottom
+*   4. A window with four graphs (it is also saved as PyCircuit_FullTutorial.png), and a
+*      PyCircuit_FullTutorial_results.csv file with every value at every time step
+*
+* ---- The basic rules -----------------------------------------------------------------------
+* - A line that starts with * (like this one) is a comment, and the whole line is ignored.
+*   Comments can only go at the start of a line; there are no comments at the end of a line.
+* - Blank lines are ignored.
+* - A line that starts with # starts a "block": an area where the program expects a certain
+*   kind of line. The blocks are #subcircuit, #circuit, #sim and #expect.
+* - A line that starts with @ is a setting, like "@time_step: 1us". Settings go in #sim and #expect.
+* - Fields are separated by commas. Spaces around the commas don't matter.
+* - Numbers can use SI prefixes: 1k = 1,000, 1m = 0.001, 1u = 0.000001, 1n = 0.000000001.
+*   Prefixes are case-sensitive: m is milli and M is mega. A unit can follow the prefix if you
+*   like (1kohm, 10mH, 1uF, 5kHz). The unit is only there to help you read the file.
+*
+* ==========================================================================================
+*  PART 1: Subcircuits (reusable building blocks)
+* ==========================================================================================
+* A subcircuit is a group of components you define once and can then drop into the circuit
+* as many times as you like, like a function in Python.
+* The header is   #subcircuit <NAME>, <port>, <port>, ...
+* The ports are the subcircuit's connection points. Everything else inside it is private.
+* Subcircuits are usually defined before #circuit, but they can also come after it.
+
+#subcircuit HALF, top, mid
+* HALF is a voltage divider: two equal resistors from "top" down to ground, with "mid" in the
+* middle. On its own it outputs half of its input voltage.
+Ra, top, mid, 1kohm
+Rb, mid, 0, 1kohm
+
+#subcircuit RLSERIES, in
+* RLSERIES has only one port. Inside it, a resistor feeds an inductor that goes to ground.
+* "mid" is not a port, so it is an internal node. When the subcircuit is used as XL1,
+* that node is called XL1.mid, and the parts are called XL1.R1 and XL1.L1.
+* Ground (0 or gnd) is shared with the main circuit, and can never be a port.
+R1, in, mid, 10
+L1, mid, gnd, 10mH
+
+#subcircuit RLC, in, out
+* RLC is a series resistor-inductor-capacitor circuit. The output is the capacitor voltage.
+* It resonates at f0 = 1 / (2*pi*sqrt(L*C)) = 1 / (2*pi*sqrt(10m * 633.3n)) = 2 kHz.
+R1, in, a, 20
+L1, a, out, 10mH
+C1, out, 0, 633.3nF
+
+* ==========================================================================================
+*  PART 2: The circuit
+* ==========================================================================================
+* Every component line has 4 fields:   <name>, <node+>, <node->, <value>
+* - The FIRST LETTER of the name sets the type: R resistor, C capacitor, L inductor,
+*   V voltage source, I current source, X subcircuit.
+* - Nodes are just names. Any two components that share a node name are connected there.
+* - 0 (or gnd) is ground, the 0 V reference. Every circuit must connect to ground somewhere.
+* This circuit is really five small circuits that all share the same ground.
+
+#circuit
+
+* ---- Circuit A: RC charging (from the basic tutorial) --------------------------------------
+V1, in, 0, DC 5
+* A constant 5 V voltage source, + side on node "in", - side on ground.
+* "DC 5" is a source spec. "DC" means constant, and the 5 can also be written alone ("5").
+R1, in, out, 1k
+* A 1 kilo-ohm resistor from "in" to "out".
+C1, out, 0, 1u
+* A 1 microfarad capacitor from "out" to ground. It charges up through R1:
+*   V(out) = 5 * (1 - e^(-t / RC)),  with RC = 1k * 1u = 1 ms (the "time constant", tau)
+
+* ---- Circuit B: charging a capacitor with a current source ---------------------------------
+I1, 0, n, DC 2m
+* A constant 2 mA current source. Current sources push current OUT of their second node,
+* so this one pushes 2 mA into node "n".
+R2, n, gnd, 1kohm
+C2, n, gnd, 1uF
+* The same RC time constant as circuit A (1 ms), so the two charge at the same rate.
+* This one levels off at 2 mA * 1k = 2 V:   V(n) = 2 * (1 - e^(-t / 1ms))
+
+* ---- Circuit C: a sine wave current source --------------------------------------------------
+I2, 0, s, SIN(0 1m 1k)
+* SIN(<offset> <amplitude> <frequency> [phase in degrees]) makes a sine wave.
+* IMPORTANT: the numbers inside the brackets are separated by SPACES, not commas. A comma
+* would split the line into extra fields and the line would be rejected.
+* This is a 1 mA, 1 kHz sine with no offset, pushed into node "s".
+R3, s, 0, 2k
+* Through a 2k resistor that gives V(s) = 2 * sin(2*pi*1k*t), which peaks at 2 V when t = 0.25 ms.
+
+* ---- Circuit D: subcircuits in action --------------------------------------------------------
+V2, top, 0, 12
+* A 12 V source, written as a plain number this time (the same as "DC 12").
+XD1, top, half, HALF
+XD2, half, quarter, HALF
+* Using a subcircuit:   X<name>, <node>, <node>, ..., <SUBCIRCUIT NAME>
+* The nodes connect to the subcircuit's ports in order: XD1 connects HALF's "top" port to
+* node "top", and its "mid" port to node "half". XD2 is a second copy, fed from "half".
+* XD2 loads down XD1, so "half" is NOT 6 V. XD1's bottom resistor is in parallel with XD2's
+* 2k, which is 1k || 2k = 666.7 ohms, so:
+*   V(half)    = 12 * 666.7 / (1000 + 666.7) = 4.8 V
+*   V(quarter) = 4.8 / 2 = 2.4 V
+*   V2 supplies 12 V / 1666.7 ohms = 7.2 mA
+V3, rl, 0, 1
+XL1, rl, RLSERIES
+* A 1 V source into the RLSERIES block. The inductor's current rises with tau = L/R = 1 ms:
+*   I(XL1.L1)  = 0.1 * (1 - e^(-t / 1ms)), so 63.21 mA at t = 1 ms
+*   V(XL1.mid) = 1 * e^(-t / 1ms),         so 0.3679 V at t = 1 ms
+
+* ---- Circuit E: a frequency sweep through resonance -----------------------------------------
+V4, swp, 0, SWEEP(-1 1 500 5k)
+* SWEEP(<min> <max> <f_start> <f_end>) is a sine wave between -1 V and +1 V whose frequency
+* slides from 500 Hz up to 5 kHz over the whole simulation. Spaces inside the brackets again.
+XR1, swp, res, RLC
+* The sweep drives the RLC block. The sweep reaches 2 kHz at about 1.7 ms, and the circuit
+* resonates: the capacitor voltage swings up to about 4 V from the 1 V input. The peak arrives
+* a little late (around 2.3 ms), because a resonant circuit takes a few cycles to ring up.
+
+* ==========================================================================================
+*  PART 3: Simulation settings and graphs
+* ==========================================================================================
+#sim
+@time_step: 1us
+* How far the simulation moves forward each step. Smaller is more accurate but slower.
+* For sine waves, aim for at least 50-100 steps per cycle of the highest frequency:
+* 5 kHz lasts 200 us, so 1 us gives 200 steps per cycle.
+@sim_time: 5ms
+* How long to simulate: 5 ms / 1 us = 5,000 steps.
+@output_type: both
+* "value" prints the final values, "plot" also draws graphs, "both" does both.
+@xlim: 0, 5ms
+* The time range shown on every graph that plots against time. Try "@xlim: 1ms, 3ms" to zoom
+* in on the resonance. (It zooms the charging graphs too, since they share the time axis.)
+
+* ---- Graphs --------------------------------------------------------------------------------
+* "@output: voltage, <node>"          measures the voltage at a node (relative to ground)
+* "@output: voltage, <node>, <node>"  measures the voltage between two nodes
+* "@output: current, <component>"     measures the current through a component
+* "@y_axis" is another name for "@output" and works exactly the same. It reads nicely next to
+* "@x_axis" on an X-Y graph (see graph 4). Everything below about @output applies to it too.
+* "@plot: <title>" starts a new graph. Every @output AFTER it is drawn on that graph, until
+* the next @plot. So @plot must come BEFORE its outputs. An @output before any @plot gets a
+* graph of its own, with no title.
+* Settings that change one graph go right after its @plot line:
+*   @ylabel: <text>       y-axis label
+*   @ylim: <min>, <max>   y-axis range
+*   @x_axis: <output>     plot against something other than time
+* "@color: <colour>" sets the colour of the @output line just above it. Names (red), matplotlib
+* colours (tab:blue), hex codes (#e07020) and greys from 0 (black) to 1 (white) all work.
+
+@plot: Charging a capacitor two ways (tau = 1 ms)
+@ylabel: Voltage (V)
+@output: voltage, out
+@color: tab:blue
+@y_axis: voltage, n
+@color: tab:orange
+* Graph 1: circuit A (blue) charges to 5 V and circuit B (orange) to 2 V. They have the same
+* time constant, so both are 63% of the way there at 1 ms and almost done by 5 ms.
+
+@plot: Inductor current rising (tau = 1 ms)
+@output: current, XL1.L1
+@color: tab:green
+* Graph 2: the same curve shape, but this time it's an inductor's current, not a voltage.
+* Note the subcircuit-style name: L1 inside the XL1 copy of RLSERIES.
+
+@plot: Frequency sweep through resonance (f0 = 2 kHz)
+@ylabel: Voltage (V)
+@ylim: -5, 5
+@y_axis: voltage, swp
+@color: 0.6
+@y_axis: voltage, res
+@color: crimson
+* Graph 3: the grey input sweep stays at +/-1 V, while the red capacitor voltage swells to about
+* 4 V around 2.3 ms, then dies away once the sweep moves past 2 kHz.
+
+@plot: Capacitor voltage vs inductor current
+@x_axis: current, XR1.L1
+@y_axis: voltage, res
+@color: purple
+* Graph 4: an "X-Y" graph. Instead of time, the x-axis is the inductor's current. Energy
+* sloshing between the inductor and capacitor draws loops, which are biggest at resonance.
+* This graph uses @y_axis instead of @output, so the two axes read as a pair.
+
+* ==========================================================================================
+*  PART 4: Checking the answers
+* ==========================================================================================
+* The #expect block compares the simulation against valus you define.
+* Each @check names what to measure, in the same form as @output. The lines below it belong
+* to that check:
+*   @at: <time>        when to measure (leave it out to use the end of the simulation)
+*   @value: <number>   the expected answer, in base units (volts, amps)
+*   @tolerance: <x>    how close is close enough. "0.5%" is relative to @value; a plain number
+*                      like "1m" means +/- 0.001. Each check has its own (default 1%).
+* A check doesn't have to be an @output: anything can be checked.
+* If a tolerance looks suspiciously loose (more than 25% of the value), the program asks
+* you to confirm it before running, in case you meant "10%" and typed "10".
+#expect
+
+@check: voltage, out
+@at: 1ms
+@value: 3.1606
+@tolerance: 0.5%
+* Circuit A after one time constant: 5 * (1 - e^-1) = 3.1606 V
+
+@check: voltage, out
+@value: 4.9663
+@tolerance: 0.5%
+* Circuit A at the end (5 ms, five time constants): 5 * (1 - e^-5) = 4.9663 V
+
+@check: voltage, n
+@at: 1ms
+@value: 1.2642
+@tolerance: 0.5%
+* Circuit B after one time constant: 2 * (1 - e^-1) = 1.2642 V
+
+@check: voltage, s
+@at: 0.25ms
+@value: 2
+@tolerance: 0.1%
+* Circuit C at the sine's peak: 1 mA * 2k = 2 V. V(s) isn't an @output, but it can still be checked.
+
+@check: voltage, half
+@value: 4.8
+@tolerance: 1m
+* Circuit D: an absolute tolerance this time, 4.8 V +/- 0.001 V
+
+@check: voltage, quarter
+@value: 2.4
+@tolerance: 1m
+
+@check: voltage, half, quarter
+@value: 2.4
+@tolerance: 0.1%
+* The voltage BETWEEN two nodes: 4.8 - 2.4 = 2.4 V
+
+@check: current, V2
+@value: 7.2m
+@tolerance: 0.1%
+* A voltage source's current is positive when it is supplying power: 12 V / 1666.7 ohms = 7.2 mA
+
+@check: current, XL1.L1
+@at: 1ms
+@value: 63.212m
+@tolerance: 0.5%
+* Circuit D's RL block after one time constant: 0.1 * (1 - e^-1) = 63.212 mA
+
+@check: voltage, XL1.mid
+@at: 1ms
+@value: 0.36788
+@tolerance: 1%
+* The internal node of the RL block: e^-1 = 0.36788 V

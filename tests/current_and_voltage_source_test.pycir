@@ -1,0 +1,19 @@
+* Current source and voltage source together (superposition check)
+* V1 = 10 V through R1 = 1k into node a; I1 pushes 2 mA into a; R2 = 1k from a to ground.
+* Node a: (10 - Va)/1k + 2m = Va/1k  ->  Va = (10 + 2) / 2 = 6 V
+* Current out of V1 = (10 - 6)/1k = 4 mA
+#circuit
+V1, in, 0, DC 10
+R1, in, a, 1k
+I1, 0, a, 2m
+R2, a, 0, 1k
+#sim
+@time_step: 10us
+@sim_time: 1ms
+@output_type: plot
+@output: voltage, a
+@output: current, V1
+@output: current, R2
+#expect
+@value: 6
+@tolerance: 0.1%

@@ -1,0 +1,13 @@
+* SIN into a resistor: I = 5 mA * sin(2*pi*1k*t), peak at t = 0.25 ms
+#circuit
+V1, in, 0, SIN(0 5 1M)
+R1, in, 0, 1k
+#sim
+@time_step: 1ns
+@sim_time: 0.25us
+@output_type: plot
+@output: current, R1
+@output: voltage, in
+#expect
+@value: 5m
+@tolerance: 0.1%

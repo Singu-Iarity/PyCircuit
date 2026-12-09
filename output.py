@@ -1,0 +1,123 @@
+import os
+import matplotlib.pyplot as plt
+from ai_generated.results_file import write_results
+
+def format_value(number, unit):
+    prefixes = [("T", 1e12), ("G", 1e9), ("M", 1e6), ("k", 1e3), ("", 1), ("m", 1e-3), ("u", 1e-6), ("n", 1e-9), ("p", 1e-12), ("f", 1e-15)]
+    if number == 0:
+        return f"0 {unit}"
+    for prefix, factor in prefixes:
+        if abs(number) >= factor:
+            return f"{number / factor:.3g} {prefix}{unit}"
+    return f"{number / 1e-15:.3g} f{unit}"
+
+if __name__ == "__main__":
+    for n in [0.1, 0.00316, 10, 4700, -0.0025, 0, 999.9, 1e-20]:
+        print(n, "->", format_value(n, "V"))
+
+def describe(output, value, sim_time):
+    if output[0] == "frequency":
+        return f"The frequency of {label(output[1:]).split(' [')[0]} after {format_value(sim_time, "s")} is {format_value(value, "Hz")} ({value:.6g} Hz)"
+    if output[0] == "voltage":
+        if len(output) != 3:
+            return f"The voltage at node '{output[1]}' after {format_value(sim_time, "s")} is {format_value(value, "V")} ({value:.3g} V)"
+        else:
+            return f"The voltage between nodes '{output[1]}' and '{output[2]}' after {format_value(sim_time, "s")} is {format_value(value, "V")} ({value:.3g} V)"
+    elif output[0] == "current":
+        return f"The current through component '{output[1]}' after {format_value(sim_time, "s")} is {format_value(value, "A")} ({value:.3g} A)"
+    else:
+        raise ValueError(f"Output of type '{output[0]}' not supported.")
+
+def print_summary(settings, times, values):
+    for i in range(len(settings["outputs"])):
+        print(describe(settings["outputs"][i], values[i][-1], times[-1]))
+
+def label(output):
+    if output[0] == "frequency":
+        return f"f({label(output[1:]).split(' [')[0]}) [Hz]"
+    if output[0] == "voltage":
+        if len(output) != 3:
+            return f"V({output[1]}) [V]"
+        else:
+            return f"V({output[1]},{output[2]}) [V]"
+    elif output[0] == "current":
+            return f"I({output[1]}) [A]"
+
+def plot_results(settings, times, values, path):
+    plots = [p for p in settings["plots"] if len(p["outputs"]) > 0]  # skip a @plot with no outputs
+    custom_x = False
+    for plot in plots:
+        if "x" in plot:
+            custom_x = True
+    # graphs can only share one time axis if none of them uses a custom x axis
+    fig, axes = plt.subplots(len(plots), 1, sharex=not custom_x, squeeze=False, figsize=(7, 2.5 * len(plots) + 1))
+    for p in range(len(plots)):
+        plot = plots[p]
+        ax = axes[p][0]
+        if "x" in plot:
+            xs = values[plot["x"]]
+            ax.set_xlabel(label(settings["outputs"][plot["x"]]))
+        else:
+            xs = times
+            ax.set_xlabel("Time (s)")
+            if "xlim" in settings:
+                ax.set_xlim(settings["xlim"])
+        for i in plot["outputs"]:
+            ax.plot(xs, values[i], label=label(settings["outputs"][i]), color=settings.get("colors", {}).get(i))
+        if "ylabel" in plot:
+            ax.set_ylabel(plot["ylabel"])
+        elif len(plot["outputs"]) == 1:
+            ax.set_ylabel(label(settings["outputs"][plot["outputs"][0]]))
+        if plot["title"] is not None:
+            ax.set_title(plot["title"])
+        if len(plot["outputs"]) > 1:
+            ax.legend()
+        if "ylim" in plot:
+            ax.set_ylim(plot["ylim"])
+        ax.grid(True)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.show()
+
+def check_expect(check, settings, times, values):
+    if check["at"] is None:
+        step = len(times) - 1
+    else:
+        step = min(round(check["at"] / settings["time_step"]) - 1, len(times) - 1)   # times[k] is (k + 1) * dt
+    wanted = check["value"]
+    got = values[check["output"]][step]
+    if check["relative"]:
+        allowed = check["tolerance"] * abs(wanted)
+        tol_text = f"{check['tolerance'] * 100:g}%"
+    else:
+        allowed = check["tolerance"]
+        tol_text = f"+/- {check['tolerance']:g}"
+    error = abs(got - wanted)
+    name = label(settings["outputs"][check["output"]])
+    message = f"{name} at {format_value(times[step], 's')} expected {wanted:g} ({tol_text}), got {got:.6g}"
+    if error <= allowed:
+        return "PASS", message
+    return "FAIL", message + f", off by {error:.3g}"
+
+def show_results(settings, times, values, input_path, num_components, elapsed, expect):
+    if input_path is None:
+        base = "manual"
+    else:
+        base = os.path.splitext(os.path.basename(input_path))[0]
+    print_summary(settings, times, values)
+    print(f"Simulated {num_components} components over {len(times)} time steps in {format_value(elapsed, "s")} ({elapsed:.3g} s)")
+    if expect is not None:
+        for check in expect["checks"]:
+            status, message = check_expect(check, settings, times, values)
+            print(f"{status}: {message}")
+    if settings["output_type"] in ["plot", "both"]:
+        plot_results(settings, times, values, base + ".png")
+    labels = [label(output) for output in settings["outputs"]]
+    write_results(times, values, labels, base + "_results.csv")
+if __name__ == "__main__":
+    from load import parse_lines
+    from solver import run_sim
+    with open("tests/RC_test.pycir") as file:
+        components, settings, expect = parse_lines(file.readlines())
+    times, values = run_sim(components, settings)
+    plot_results(settings, times, values, "RC_test.png")

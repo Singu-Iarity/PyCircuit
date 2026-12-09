@@ -1,0 +1,29 @@
+* Frequency outputs: a 1 kHz sine through an RC filter, and an RLC circuit ringing
+* RC: f stays 1 kHz (a filter changes size and phase, never frequency)
+* RLC: rings at f0 = 1/(2*pi*sqrt(LC)) = 5.033 kHz; with Q = 15.8 the ringing
+*      frequency is f0 * sqrt(1 - 1/(4Q^2)) = 5.030 kHz
+#circuit
+V1, in, 0, SIN(2 1 1k)
+R1, in, out, 1k
+C1, out, 0, 0.1u
+V2, step, 0, DC 1
+R2, step, a, 2
+L1, a, ring, 1m
+C2, ring, 0, 1u
+#sim
+@time_step: 1us
+@sim_time: 5ms
+@output_type: value
+@output: frequency, voltage, out
+@output: frequency, voltage, ring
+#expect
+@check: frequency, voltage, out
+@value: 1kHz
+@tolerance: 0.1%
+@check: frequency, voltage, ring
+@value: 5.030kHz
+@tolerance: 0.1%
+@check: frequency, voltage, in
+@at: 2.5ms
+@value: 1k
+@tolerance: 0.1%

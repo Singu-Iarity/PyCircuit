@@ -1,0 +1,35 @@
+* Complex branching network: 2 sources, 9 resistors, 3 capacitors, 2 inductors
+* Nodes a, c, d, e each join 4+ components. Ground is written as both 0 and gnd.
+* Sim runs to DC steady state (caps open, inductors short), so results are
+* checkable by hand:
+*   V(a)=V(c)=6.5884  V(d)=V(f)=4.6129  V(e)=3.5579  V(b)=5
+*   I(R4) = 4.2032 mA   I(L2) = -2.5805 mA   I(V2) = 23.788 mA   V(a)-V(e) = 3.0305
+#circuit
+V1, in, 0, DC 12
+V2, b, 0, DC 5
+R1, in, a, 100
+R2, a, 0, 220
+L1, a, c, 10m
+R3, c, 0, 330
+C1, c, 0, 10u
+R4, c, d, 470
+C2, d, 0, 4.7u
+R5, d, 0, 680
+L2, d, f, 2.2m
+R6, f, b, 150
+R7, b, e, 68
+R8, e, gnd, 120
+R9, in, e, 1k
+C3, e, a, 2.2u
+#sim
+@time_step: 1us
+@sim_time: 40ms
+@output_type: value
+@output: current, R4
+@output: voltage, d
+@output: current, L2
+@output: current, V2
+@output: voltage, a, e
+#expect
+@value: 4.2032m
+@tolerance: 1%
