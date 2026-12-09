@@ -145,6 +145,36 @@ def parse_mosfet(name, nodes, spec, i):
     # a PMOS is worked out as an NMOS with every voltage flipped, so its threshold is flipped too
     return {"name": name, "type": "M", "nodes": nodes, "sign": sign, "vth": sign * vth, "k": k, "lambda": lam, "line": i}
 
+BJT_DEFAULTS = (100.0, 1e-14)      # beta and Is of a typical small transistor
+
+def parse_bjt(name, nodes, spec, i):
+    if "$" in spec:
+        raise ValueError(f"Line {i + 1}: a transistor's settings can't use signal variables")
+    if "(" in spec:
+        if not spec.endswith(")"):
+            raise ValueError(f"Line {i + 1}: '{spec}' is missing a closing ')'")
+        model = spec[:spec.index("(")].strip().upper()
+        args = [parse_value(a) for a in split_args(spec[spec.index("(") + 1:-1])]
+    else:
+        model = spec.strip().upper()
+        args = []
+    if model not in ["NPN", "PNP"]:
+        raise ValueError(f"Line {i + 1}: '{spec}' isn't a transistor type (NPN or PNP)")
+    if len(args) > 3:
+        raise ValueError(f"Line {i + 1}: {model} takes up to 3 settings, (beta Is Early_voltage), like {model}(200 10f 100)")
+    beta, Is = BJT_DEFAULTS
+    va = None
+    if len(args) >= 1:
+        beta = args[0]
+    if len(args) >= 2:
+        Is = args[1]
+    if len(args) == 3:
+        va = args[2]
+    if beta <= 0 or Is <= 0 or (va is not None and va <= 0):
+        raise ValueError(f"Line {i + 1}: a transistor's beta, Is and Early voltage must be greater than 0")
+    sign = 1 if model == "NPN" else -1
+    return {"name": name, "type": "Q", "nodes": nodes, "sign": sign, "beta": beta, "beta_r": 1.0, "Is": Is, "va": va, "line": i}
+
 def parse_component(line, i):
     values = split_fields(line)
     name = values[0]
@@ -154,6 +184,9 @@ def parse_component(line, i):
     if component_type == "M":
         if len(values) != 5:
             raise ValueError(f"Line {i + 1}: '{line}' should have 5 fields: name, drain, gate, source, NMOS(...) or PMOS(...)")
+    elif component_type == "Q":
+        if len(values) != 5:
+            raise ValueError(f"Line {i + 1}: '{line}' should have 5 fields: name, collector, base, emitter, NPN(...) or PNP(...)")
     elif len(values) != 4:
         raise ValueError(f"Line {i + 1}: '{line}' should have 4 fields: name, node+, node-, value")
     nodes = values[1:-1]
@@ -164,6 +197,8 @@ def parse_component(line, i):
         return parse_diode(name, nodes, values[-1], i)
     if component_type == "M":
         return parse_mosfet(name, nodes, values[-1], i)
+    if component_type == "Q":
+        return parse_bjt(name, nodes, values[-1], i)
     if "$" in values[3] and not ("(" in values[3] and not values[3].startswith("{")):
         comp = {"name": name, "type": component_type, "nodes": nodes, "value": 0.0, "expr": read_expression(values[3], i), "line": i}
         if component_type in ["V", "I"]:

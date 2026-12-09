@@ -1,0 +1,57 @@
+* Built-in BJTs, checked against exact answers (the Ebers-Moll equations solved separately with scipy)
+* act:   NPN, 5 V through 430k into the base, 1k from 10 V to the collector (active): V(act) = 8.980644 V (with the load below)
+*        act also drives a 1M load through an uncharged 10u capacitor, so V(out) = V(act) = 8.980644 V at 2 us
+*        (the capacitor barely charges in 2 us). This checks Newton copes with a big capacitor at the very first, tiny step.
+* sat:   NPN, 5 V through 10k into the base, 1k from 5 V (saturated): V(sat) = 0.07039943 V
+* pnp:   PNP, the mirror image of act: emitter at 10 V, base through 430k to 5 V, 1k collector to 0: V(pnp) = 1.010375 V
+* bias:  NPN(200 5f 50) in a 4-resistor bias with an emitter resistor and an Early voltage: V(bias) = 5.575737 V
+#circuit
+Vcc, cc, 0, DC 10
+Vbb, bb, 0, DC 5
+Ra, bb, ab, 430k
+Rac, cc, act, 1k
+Q1, act, ab, 0, NPN
+Cout, act, out, 10u
+Rload, out, 0, 1M
+Rs, bb, sb, 10k
+Rsc, bb, sat, 1k
+Q2, sat, sb, 0, NPN
+Rp, bb, pb, 430k
+Rpc, pnp, 0, 1k
+Q3, pnp, pb, cc, PNP
+V12, v12, 0, DC 12
+R1, v12, bb4, 47k
+R2, bb4, 0, 10k
+Rc, v12, bias, 4.7k
+Re, e4, 0, 1k
+Q4, bias, bb4, e4, NPN(200 5f 50)
+#sim
+@time_step: 1us
+@sim_time: 2us
+@output_type: both
+@plot: BJT Test
+@output: voltage, act
+@output: voltage, sat
+@output: voltage, pnp
+@output: voltage, bias
+@output: current, Q1
+@output: voltage, out
+#expect
+@check: voltage, act
+@value: 8.980644
+@tolerance: 0.001%
+@check: voltage, sat
+@value: 0.07039943
+@tolerance: 0.001%
+@check: voltage, pnp
+@value: 1.010375
+@tolerance: 0.001%
+@check: voltage, bias
+@value: 5.575737
+@tolerance: 0.001%
+@check: current, Q1
+@value: 1.010375m
+@tolerance: 0.001%
+@check: voltage, out
+@value: 8.980644
+@tolerance: 0.001%
