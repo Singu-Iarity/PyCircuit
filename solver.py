@@ -89,23 +89,45 @@ def solve(A, b):
 # does, so it is built and factorised once and reused: each step then only rebuilds b. The factorisation
 # is the slow part (it grows with N^3), and reusing it gives exactly the same answers. getrf (factorise)
 # and getrs (solve with a factorisation) are the two LAPACK routines numpy.linalg.solve runs inside.
-reuse = {"usable": False, "dt": None, "lu": None, "pivots": None}
+# The factorisations for the last few step sizes are kept (most recently used last), since automatic
+# steps keep coming back to the same sizes on the ladder (see ladder_step).
+
+KEEP_FACTORISATIONS = 4
+reuse = {"usable": False, "saved": {}}
 
 def solve_linear(components, node_index, N, dt, t, sim_time):
-    if dt != reuse["dt"]:
+    saved = reuse["saved"]
+    if dt in saved:
+        saved[dt] = saved.pop(dt)           # move it to the end: used most recently
+        b = [0] * N
+        for comp in components:
+            BY_TYPE[comp["type"]].stamp_rhs(b, comp, node_index, None, t, dt, sim_time)
+    else:
         A, b = build_matrix(components, node_index, N, dt, t, sim_time)
         lu, pivots, info = dgetrf(A)
         if info > 0:
             raise numpy.linalg.LinAlgError("Singular matrix")      # the same test, and error, as numpy.linalg.solve
-        reuse["lu"] = lu
-        reuse["pivots"] = pivots
-        reuse["dt"] = dt
-    else:
-        b = [0] * N
-        for comp in components:
-            BY_TYPE[comp["type"]].stamp_rhs(b, comp, node_index, None, t, dt, sim_time)
-    x, info = dgetrs(reuse["lu"], reuse["pivots"], b)
+        if len(saved) == KEEP_FACTORISATIONS:
+            del saved[next(iter(saved))]    # forget the one used longest ago
+        saved[dt] = (lu, pivots)
+    lu, pivots = saved[dt]
+    x, info = dgetrs(lu, pivots, b)
     return [float(v) for v in x]
+
+# Automatic steps in a linear circuit are rounded down to a ladder of sizes, 8 per doubling (each about
+# 9% bigger than the last), so the same few sizes come up again and again and their factorisations can be
+# reused. Rounding down only makes a step shorter, so it's never less accurate.
+RUNGS = [2 ** (k / 8) for k in range(8)]    # 1, 1.09, 1.19, ... 1.83
+
+def ladder_step(h):
+    # the biggest size on the ladder that isn't bigger than h
+    mantissa, exponent = math.frexp(h)      # h = mantissa * 2^exponent, with mantissa from 0.5 up to 1
+    mantissa = 2 * mantissa                 # now from 1 up to 2, and h = mantissa * 2^(exponent - 1)
+    rung = 1.0
+    for r in RUNGS:
+        if r <= mantissa:
+            rung = r
+    return math.ldexp(rung, exponent - 1)   # rung * 2^(exponent - 1)
 
 class NoConvergence(Exception):
     pass
@@ -410,6 +432,8 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
                 h_try = remaining / 2
             else:
                 h_try = h
+                if controls is None and reuse["usable"]:
+                    h_try = ladder_step(h)          # a size whose factorisation can be reused
             if h_try == remaining:
                 t_new = stop
             else:
@@ -487,7 +511,7 @@ def run_sim(components, settings, progress=None):
     N = index_sources(components, node_index)
     for comp in components:
         BY_TYPE[comp["type"]].start(comp)
-    reuse["dt"] = None          # a new run starts with no matrix to reuse
+    reuse["saved"] = {}         # a new run starts with no matrices to reuse
     reuse["usable"] = all(BY_TYPE[comp["type"]].stamp_rhs is not None for comp in components)
     signals = settings["signals"]
     signal_now = {}
