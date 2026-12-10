@@ -358,10 +358,12 @@ Format: `@<name>: <value>`. Split on the **first** colon only (`line.split(":", 
 | `@max_step` | no | Only with `@time_step: auto`: the longest step allowed. Default `@sim_time / 100` (with `@sim_time: auto`, see section 7d) | `@max_step: 10us` |
 | `@max_value` | no | The runaway limit (section 6b): the run stops early if any voltage, current or signal grows past this. Default `1e9` | `@max_value: 1k` |
 | `@output` (or `@y_axis`) | yes, can repeat | What to measure (below). `@y_axis` is another name for `@output` and works exactly the same; it can read better next to `@x_axis` on an X-Y graph. | `@output: current, R1` |
-| `@plot_file` **(planned)** | no | Path of the `.png` to save. Default: `<input name>.png` | `@plot_file: rc.png` |
-| `@results_file` **(planned)** | no | Path of the results file. Default: `<input name>_results.csv` | `@results_file: out.csv` |
+| `@output_folder` | no | The folder the graph and results file are saved in (section 7e). Default: the folder you run `main.py` from | `@output_folder: results` |
+| `@plot_file` | no | Name of the graph file. `.png` is added if there's no extension. Default: `<input name>.png` | `@plot_file: rc_graph` |
+| `@results_file` | no | Name of the results file, or `none` to not write one. Default: `<input name>_results.csv` | `@results_file: rc_data.csv` |
+| `@show_plot` | no | `yes` or `no`: whether the graph window opens. With `no`, the graph is still saved. Default `yes` | `@show_plot: no` |
 
-Plot settings are in section 7a.
+Plot settings are in section 7a. Where files are saved is in section 7e.
 
 ### `@output` forms
 
@@ -376,7 +378,7 @@ Plot settings are in section 7a.
 - The node or component an `@output` names must exist in the circuit. `gnd` works as a node name here too.
 - With `output_type: value`, the program reports the result at the **final** time step.
 - With `plot`, it plots the result over the whole simulation.
-- Every output is also written to `<input name>_results.csv`, with one row per time step.
+- Every output is also written to `<input name>_results.csv`, with one row per time step (section 7e).
 
 ## 7a. Plot settings (`#sim`)
 
@@ -486,6 +488,21 @@ With `@sim_time: auto`, the run carries on until every voltage and current has s
 
 **Known limitation:** a circuit that would oscillate but is perfectly balanced at the start can look settled. A ring oscillator made of identical inverters starts with every node at exactly half the supply and nothing to tip it, so the simulation sits there (a real one starts from noise). Give it a small push, such as a slightly different capacitor, or set `@sim_time` yourself.
 
+## 7e. Where results are saved
+
+```
+@output_folder: results       the graph and results file go in a "results" folder next to the .pycir file
+@plot_file: rc_graph          saved as rc_graph.png
+@results_file: none           no results file
+@show_plot: no                save the graph without opening its window
+```
+
+- **`@output_folder`:** a relative path is read from the folder the `.pycir` file is in, not from where you run the program, so a circuit file and its results stay together however you start it. A full path (`C:\Users\me\sims`) works too. The folder is made if it doesn't exist. For a circuit typed in by hand, a relative path is read from where you run the program.
+- **Without `@output_folder`** the files go where they always have: the folder you run `main.py` from.
+- **`@plot_file` / `@results_file`** set the file names inside that folder. With no extension, `.png` or `.csv` is added.
+- After the run, the program prints where each file was saved.
+- Paths can contain spaces and colons; everything after the first colon of the line is the path.
+
 ## 8. `#expect`: test results (optional)
 
 The block holds one or more **checks**. Each `@check` line starts a new check, and the `@at`, `@value` and `@tolerance` lines below it belong to that check, up to the next `@check`.
@@ -563,6 +580,7 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - `@output_type` that isn't `plot`, `value` or `both`
 - `@time_step` of 0 or less, or `@sim_time` shorter than `@time_step`
 - `@accuracy` not between 0 and 1, or `@max_step` of 0 or less, or `@max_step` without `@time_step: auto`
+- `@show_plot` that isn't `yes` or `no`
 - A `$t = ...` line (`$t` is the built-in time)
 - Duplicate component names (including the `X1.R1`-style names inside subcircuits)
 - No ground node (`0` / `gnd`) in the circuit
@@ -581,9 +599,14 @@ All of these stop the program with a message instead of a crash. Errors about a 
 
 Unknown `@` settings are stored and ignored, not reported.
 
-## 9a. Typing a circuit in by hand
+## 9a. Running a circuit
 
-`main.py` first asks for a file path. If what you type isn't a file it can open, it treats it as the first line of a circuit and asks for the rest one line at a time:
+- **From the command line:** `python main.py tests/RC_test.pycir` runs that file straight away, without asking for a path. `python main.py test` runs the test runner.
+- **Progress:** a run that takes longer than a second shows how far it has got, on one line that updates in place (`simulating...  42.0%  (t = 1.26 ms)`, or just the time with `@sim_time: auto`). The line is cleared when the run ends.
+
+### Typing a circuit in by hand
+
+`main.py` without a file asks for a file path. If what you type isn't a file it can open, it treats it as the first line of a circuit and asks for the rest one line at a time:
 
 ```
 please enter your first line of data or path to file: #circuit

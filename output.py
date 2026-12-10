@@ -1,4 +1,5 @@
 import os
+import time
 import matplotlib.pyplot as plt
 from ai_generated.results_file import write_results
 from measurements import BY_NAME as MEASUREMENTS
@@ -50,7 +51,7 @@ def label(output):
     elif output[0] == "current":
             return f"I({output[1]}) [A]"
 
-def plot_results(settings, times, values, path):
+def plot_results(settings, times, values, path, show=True):
     plots = [p for p in settings["plots"] if len(p["outputs"]) > 0]  # skip a @plot with no outputs
     custom_x = False
     for plot in plots:
@@ -83,7 +84,10 @@ def plot_results(settings, times, values, path):
         ax.grid(True)
     fig.tight_layout()
     fig.savefig(path)
-    plt.show()
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
 
 def check_expect(check, settings, times, values):
     if check["at"] is None:
@@ -108,6 +112,19 @@ def check_expect(check, settings, times, values):
         return "PASS", message
     return "FAIL", message + f", off by {error:.3g}"
 
+def output_path(settings, input_path, setting, default):
+    # where a results file goes: @output_folder (read from the .pycir file's own folder if it's
+    # relative), then the @plot_file / @results_file name, or the default name
+    name = settings.get(setting, default)
+    if os.path.splitext(name)[1] == "":
+        name += os.path.splitext(default)[1]            # "rc" -> "rc.png"
+    folder = settings.get("output_folder", "")
+    if folder != "" and input_path is not None:
+        folder = os.path.join(os.path.dirname(input_path), folder)
+    if folder != "":
+        os.makedirs(folder, exist_ok=True)
+    return os.path.normpath(os.path.join(folder, name))
+
 def show_results(settings, times, values, input_path, num_components, elapsed, expect):
     if input_path is None:
         base = "manual"
@@ -125,10 +142,41 @@ def show_results(settings, times, values, input_path, num_components, elapsed, e
         for check in expect["checks"]:
             status, message = check_expect(check, settings, times, values)
             print(f"{status}: {message}")
+    if settings.get("results_file", "").lower() != "none":
+        path = output_path(settings, input_path, "results_file", base + "_results.csv")
+        labels = [label(output) for output in settings["outputs"]]
+        write_results(times, values, labels, path)
+        print(f"Results saved to {path}")
     if settings["output_type"] in ["plot", "both"]:
-        plot_results(settings, times, values, base + ".png")
-    labels = [label(output) for output in settings["outputs"]]
-    write_results(times, values, labels, base + "_results.csv")
+        path = output_path(settings, input_path, "plot_file", base + ".png")
+        print(f"Graph saved to {path}")
+        plot_results(settings, times, values, path, settings.get("show_plot", True))
+
+BAR_WIDTH = 30          # characters in the progress bar
+
+def progress_reporter(sim_time):
+    # makes a function for the solver to call after each step. It shows how far the run has got on one
+    # line that updates in place, only for runs longer than a second, and at most 4 times a second
+    state = {"start": time.perf_counter(), "last": 0.0, "shown": False}
+    def report(t):
+        now = time.perf_counter()
+        if t is None:                               # the run is over: clear the line if anything was shown
+            if state["shown"]:
+                print("\r" + " " * 90 + "\r", end="", flush=True)
+            return
+        if now - state["start"] < 1 or now - state["last"] < 0.25:
+            return
+        state["last"] = now
+        state["shown"] = True
+        if sim_time == "auto":
+            print(f"\r  simulating... t = {format_value(t, 's')}      ", end="", flush=True)
+        else:
+            fraction = min(1.0, t / sim_time)
+            filled = int(BAR_WIDTH * fraction)
+            bar = "#" * filled + "-" * (BAR_WIDTH - filled)
+            print(f"\r  simulating [{bar}] {100 * fraction:5.1f}%  (t = {format_value(t, 's')})    ", end="", flush=True)
+    return report
+
 if __name__ == "__main__":
     from load import parse_lines
     from solver import run_sim

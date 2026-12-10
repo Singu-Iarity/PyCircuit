@@ -1,12 +1,16 @@
 import os
+import sys
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import time
 import numpy
 from load import parse_lines
 from solver import run_sim
-from output import show_results, format_value
+from output import show_results, format_value, progress_reporter
 
-intake = input("please enter your first line of data or path to file: ")
+if len(sys.argv) > 1:
+    intake = sys.argv[1]            # python main.py my_circuit.pycir
+else:
+    intake = input("please enter your first line of data or path to file: ")
 
 try:
     with open(intake, "r") as file:
@@ -60,16 +64,20 @@ if expect is not None:
             exit()
 print("Program compiled successfully, beginning computation...")
 start = time.perf_counter()
+progress = progress_reporter(settings["sim_time"])
 try:
-    times, values = run_sim(components, settings)
+    times, values = run_sim(components, settings, progress)
 except ValueError as error:
+    progress(None)
     print(f"Error: {error}")
     exit()
 except numpy.linalg.LinAlgError:
+    progress(None)
     print("Error: the circuit can't be solved. Check that every part of the circuit connects")
     print("back to ground, that no node is fed only by current sources, and that no loop is")
     print("made only of voltage sources.")
     exit()
 elapsed = time.perf_counter() - start
+progress(None)
 print("Program ran successfully, printing result...")
 show_results(settings, times, values, input_path, len(components), elapsed, expect)

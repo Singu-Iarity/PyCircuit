@@ -315,7 +315,7 @@ def record(settings, values, components, x, node_index, signal_now):
         else:
             values[i].append(get_output(output, components, x, node_index))
 
-def run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit):
+def run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit, progress):
     dt = settings["time_step"]
     watch = None
     if settings["sim_time"] == "auto":
@@ -338,12 +338,14 @@ def run_fixed(components, signals, controls, node_index, N, x, settings, times, 
             return
         times.append(t)
         record(settings, values, components, x, node_index, signal_now)
+        if progress is not None:
+            progress(t)
         if watch is not None and settled(watch, t, numpy.array(x)):
             return
     if watch is not None:
         settings["stopped"] = f"the simulation stopped at {format_value(t, 's')}: it didn't settle within {MAX_SETTLE_STEPS} steps (it may oscillate by itself), so set @sim_time yourself"
 
-def run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit):
+def run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit, progress):
     sim_time = settings["sim_time"]
     accuracy = settings.get("accuracy", DEFAULT_ACCURACY)
     x = numpy.array(x)
@@ -418,6 +420,8 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
                 raise SimulationStopped(problem)
             times.append(t)
             record(settings, values, components, x, node_index, signal_now)
+            if progress is not None:
+                progress(t)
             if ratio == 0:
                 growth = MAX_GROWTH
             else:
@@ -435,7 +439,7 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
     except SimulationStopped as error:
         settings["stopped"] = f"the simulation stopped at {format_value(t_new, 's')}: {error}"
 
-def run_sim(components, settings):
+def run_sim(components, settings, progress=None):
     values = []
     dt = settings["time_step"]
     times = []
@@ -477,9 +481,9 @@ def run_sim(components, settings):
     except NoConvergence as error:
         raise ValueError(f"couldn't work out the starting state at 0 s: {error}")
     if dt == "auto":
-        run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit)
+        run_auto(components, signals, controls, node_index, N, x, settings, times, values, limit, progress)
     else:
-        run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit)
+        run_fixed(components, signals, controls, node_index, N, x, settings, times, values, limit, progress)
     for i in range(len(settings["outputs"])):
         kind = settings["outputs"][i][0]
         if kind in MEASUREMENTS:

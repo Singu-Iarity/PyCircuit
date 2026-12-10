@@ -127,6 +127,10 @@ def validate(components, settings):
             raise ValueError("@max_step must be greater than 0")
     if "outputs" not in settings or len(settings["outputs"]) == 0:
         raise ValueError("there are no @output lines in the #sim block")
+    if "show_plot" in settings:
+        if settings["show_plot"].lower() not in ["yes", "no"]:
+            raise ValueError(f"@show_plot must be yes or no, not '{settings['show_plot']}'")
+        settings["show_plot"] = settings["show_plot"].lower() == "yes"
 
     names = []
     nodes = []
