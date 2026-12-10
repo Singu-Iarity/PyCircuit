@@ -22,8 +22,10 @@ DEFAULTS = {
     "NODES": ["node+", "node-"],    # the node fields on its line, in order
     "VALUE": "value",               # what its last field is called in error messages
     "NONLINEAR": False,             # True: solved with Newton every step
+    "LINKS": False,                 # True: its fields name other components instead of nodes (a coupling)
     "BRANCH": False,                # True: its current is an extra unknown (voltage sources)
     "POSITIVE": False,              # True: its value must stay above 0
+    "link": nothing,                # link(comp, by_name): find the components it names, once everything is loaded
     "start": nothing,               # start(comp): set up its state before the run
     "start_step": nothing,          # start_step(comp, x, node_index, h, settling): after each tiny start-up step
     "accept": nothing,              # accept(comp, x, node_index, dt): after each accepted step

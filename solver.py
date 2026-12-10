@@ -83,6 +83,7 @@ def update_values(components, signal_now, t):
 
 def solve(A, b):
     return [float(v) for v in numpy.linalg.solve(A, b)]
+
 class NoConvergence(Exception):
     pass
 

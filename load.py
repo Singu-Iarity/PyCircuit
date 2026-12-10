@@ -49,6 +49,8 @@ def expand(instance, subcircuits, path=()):
         copy["nodes"] = [rename(node) for node in comp["nodes"]]
         if "args" in copy:
             copy["args"] = list(copy["args"])
+        if "links" in copy:
+            copy["links"] = [name + "." + link for link in comp["links"]]     # the parts it names are inside this copy too
         new_components.append(copy)
     for inner in sub["instances"]:
         renamed = {"name": name + "." + inner["name"], "nodes": [rename(node) for node in inner["nodes"]],
@@ -71,6 +73,9 @@ def parse_component(line, i):
             nodes[j] = "0"
     comp = kind.parse(name, values[-1], i)      # the part's own settings, read by its own file
     comp.update({"name": name, "type": component_type, "nodes": nodes, "line": i})
+    if kind.LINKS:
+        comp["links"] = values[1:-1]        # names of other components; linked once everything is loaded
+        comp["nodes"] = []
     return comp
 
 def check_form(output, nodes, names, signals, text):
@@ -134,6 +139,9 @@ def validate(components, settings):
                 nodes.append(node)
     if "0" not in nodes:
         raise ValueError("nothing is connected to ground (node 0 or gnd)")
+    by_name = {comp["name"]: comp for comp in components}
+    for comp in components:
+        BY_TYPE[comp["type"]].link(comp, by_name)
 
     signals = settings["signals"]
     for name in signals:

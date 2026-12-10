@@ -68,6 +68,7 @@ Comments go on their own line only. There are no comments at the end of a line.
 | `D` | Diode (section 4b): `node+` is the anode, `node-` the cathode | a model | `D1, in, out, DIODE` |
 | `M` | MOSFET (section 4c): **5 fields**, `name, drain, gate, source, model` | a model | `M1, out, in, 0, NMOS(2 1m)` |
 | `Q` | BJT (section 4d): **5 fields**, `name, collector, base, emitter, model` | a model | `Q1, out, b, 0, NPN(200)` |
+| `K` | Coupling between two inductors (section 4e): `name, inductor, inductor, k`. The two middle fields are **inductor names**, not nodes. | none (k is from -1 to 1) | `K1, L1, L2, 0.99` |
 | `X` | Subcircuit instance (section 4a) | none | `X1, in, out, LOWPASS` |
 
 - Any other first letter is an error.
@@ -95,6 +96,7 @@ Sources are the exceptions:
 | `D` | Current flows from anode to cathode (forward), the same as `R` | a conducting diode reports a positive current |
 | `M` | Current flows **into the drain and out of the source** | an NMOS that is on reports a positive current; a PMOS that is on reports a negative one |
 | `Q` | The reported current is the **collector** current, flowing into the collector | an NPN that is on reports a positive current; a PNP that is on reports a negative one |
+| `K` | A coupling has no current of its own; it always reports 0. Ask for the inductors' currents instead. | |
 
 ## 4b. Diodes (`D`)
 
@@ -174,6 +176,24 @@ A BJT line has **5 fields**: name, collector, base, emitter, model. The settings
 - **No signal variables** inside the brackets.
 - **Solved with Newton** like the diode, using the slopes of the collector and base currents against all three node voltages.
 - **No junction capacitance.** A real transistor has a few pF across each junction, which sets how fast it can switch. This model has none, so a circuit that flips by positive feedback (like a two-transistor astable oscillator) flips *instantly*, and `@time_step: auto` can't follow an instant jump (section 7c). Add small capacitors yourself, such as `Cbe1, b1, 0, 10p` and `Cbc1, b1, c1, 2p`; with them, a 47k / 10n astable ran at about 1.44 kHz.
+
+## 4e. Coupled inductors and transformers (`K`)
+
+```
+L1, a, 0, 10m
+L2, b, 0, 1m
+K1, L1, L2, 0.99          L1 and L2 share their magnetic field, like the two windings of a transformer
+```
+
+A `K` line couples two inductors by name. Its value is the **coupling coefficient k**, which sets the mutual inductance `M = k * sqrt(L1 * L2)`: how much of each winding's field passes through the other.
+
+- **k is between -1 and 1**, not including them. `0` means no coupling; `0.99` to `0.999` is a good transformer with a little leakage. A perfect transformer (`k = 1`) can't be solved, so use `0.999`.
+- **The dots:** each inductor's first node is its dotted end. With a positive k, the dotted ends rise together; a negative k flips one winding.
+- **Turns ratio:** for a transformer, the voltage ratio is about `sqrt(L2 / L1)`. So `10m` and `1m` step 10 V down to about 3.16 V, and `L2 = L1 / 100` gives a 10:1 transformer.
+- **More windings:** couple each pair. A three-winding transformer needs `K12`, `K13` and `K23`. A set of k values that no real set of windings could have (for example three windings that are each strongly coupled, with one reversed against the other two) stops the program before the run, naming the `K` lines involved.
+- **Inside subcircuits:** a `K` line inside a subcircuit couples that subcircuit's own inductors, so each copy (`X1`, `X2`) is a separate transformer.
+- **Fixed values:** a coupled inductor's value can't follow a signal, and k can't either.
+- **How it's solved:** each coupled inductor's current changes at a rate set by *every* winding's voltage (the inverse of the inductance matrix), so its row in the matrix reaches the other windings' nodes. A coupled inductor keeps track of its current directly (an inductor on its own tracks its flux), because in a tightly coupled transformer each current is a small difference of very large flux terms, which rounding would swamp.
 
 ## 4a. Subcircuits
 
@@ -522,6 +542,7 @@ All of these stop the program with a message instead of a crash. Errors about a 
 - A line outside any block
 - A component line that doesn't have exactly 4 fields (5 for a MOSFET or BJT)
 - An unknown component type letter
+- A `K` line naming a component that doesn't exist, isn't an inductor, or has a signal value; coupling an inductor with itself or the same pair twice; a k that isn't between -1 and 1; or couplings that can't all be true at once
 - An unknown diode, MOSFET or BJT model, the wrong number of settings in its brackets, a signal variable inside them, a Zener breakdown of 0 or less, a MOSFET `K` of 0 or less or a negative `lambda`, or a BJT beta, `Is` or Early voltage of 0 or less
 - A resistor, capacitor or inductor with a value of 0 or less
 - A value that can't be parsed (bad number, prefix, or unit)
@@ -755,6 +776,10 @@ Each checks a few circuits against exact answers worked out by hand or by bisect
 ### BJTs (`tests/bjt_test.pycir`)
 
 Four transistors checked against the Ebers–Moll equations solved separately (with scipy): an NPN in the active region, a saturated NPN switch, a PNP, and a 4-resistor bias with an emitter resistor and an Early voltage. The first transistor also drives a 1 MΩ load through an uncharged 10 µF capacitor. At the very first, tiny start-up step that capacitor is almost a short circuit, which used to drown Newton's answer in rounding; Newton now works out each node's leftover current from each component's own current (`kcl` in each component file), so it stays exact.
+
+### Coupled inductors (`tests/coupled_inductor_test.pycir`)
+
+A two-winding transformer (k = 0.99) and a three-winding one inside a subcircuit, both fed from a 10 V, 1 kHz sine, checked against the coupled equations solved separately with scipy. The three-winding one is only physically possible with all three of its couplings together, so it also checks that the program doesn't judge a coupling before it has seen all of them.
 
 ### Automatic steps (`tests/auto_step_test.pycir`)
 

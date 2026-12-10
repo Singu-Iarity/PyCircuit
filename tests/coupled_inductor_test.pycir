@@ -1,0 +1,54 @@
+* Coupled inductors (K), checked against the exact answers (the coupled equations solved separately with scipy)
+* Both transformers are fed from the same 10 V, 1 kHz sine, each through its own 1 ohm.
+* Two windings:   L1 10m (a) and L2 1m (b), k = 0.99, 100 ohm load on the secondary.
+* Three windings: a subcircuit with 4m, 1m and 0.25m on one core (k = 0.98, 0.97, 0.95 between each pair),
+*                 50 ohm and 10 ohm loads. The group is only valid with all three couplings together.
+#subcircuit XFMR3, p, s1, s2
+L1, p, 0, 4m
+L2, s1, 0, 1m
+L3, s2, 0, 0.25m
+K12, L1, L2, 0.98
+K13, L1, L3, 0.97
+K23, L2, L3, 0.95
+#circuit
+V1, src, 0, SIN(0 10 1k)
+Rs, src, a, 1
+L1, a, 0, 10m
+L2, b, 0, 1m
+K1, L1, L2, 0.99
+RL, b, 0, 100
+Rs3, src, c, 1
+X1, c, d, e, XFMR3
+R2, d, 0, 50
+R3, e, 0, 10
+#sim
+@time_step: auto
+@sim_time: 5ms
+@output_type: value
+@output: voltage, b
+@output: voltage, e
+#expect
+@check: voltage, b
+@at: 0.3ms
+@value: 2.911412
+@tolerance: 0.2m
+@check: voltage, b
+@at: 4.6ms
+@value: -1.906381
+@tolerance: 0.2m
+@check: current, L1
+@at: 2.2ms
+@value: 0.0901073
+@tolerance: 20u
+@check: voltage, d
+@at: 2.2ms
+@value: 4.545626
+@tolerance: 0.2m
+@check: voltage, e
+@at: 4.6ms
+@value: -1.497353
+@tolerance: 0.2m
+@check: current, X1.L3
+@at: 0.3ms
+@value: -0.2169044
+@tolerance: 20u
