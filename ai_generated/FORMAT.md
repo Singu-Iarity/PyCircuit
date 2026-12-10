@@ -265,7 +265,11 @@ There are two kinds, and the program tells them apart by what's on the right sid
 - **Define before you use.** The file is read top to bottom, so a variable must be defined on a line above where it is used. Variables are global: one set for the whole file, including subcircuits.
 - **Redefining** a name replaces it from that line down.
 - **Math outside a `$` line goes in braces**, wherever a value goes: `R2, b, 0, {2*$R}`, `@sim_time: {20/$fc}`, `V1, in, 0, SIN(0 1 {2*$f})`. A bare `2*$R` is an error. On a `$` line the braces are optional: `$C = 1/(2*pi*$R*$fc)`.
-- **Inside expressions:** `+ - * / ^` (`^` is a power), brackets, numbers with SI prefixes and units (`{2*4.7k}`), and `pi`, `e`, `sqrt`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `abs`, `min`, `max`.
+- **Inside expressions:** `+ - * / ^` (`^` is a power; `**` is an error), brackets, numbers with SI prefixes and units (`{2*4.7k}`), and `pi`, `e`, `sqrt`, `exp`, `log` (natural), `log10`, `sin`, `cos`, `tan`, `abs`, `min`, `max` (`min` and `max` take two or more values).
+  - **Order:** brackets, then `^` (right to left, so `2^3^2` is `2^9`), then a leading minus (`-2^2` is `-4`), then `* /`, then `+ -`, then one comparison.
+  - **Comparisons** `<`, `>`, `<=`, `>=`, `==`, `!=` give 1 if true and 0 if false: `{5 * ($V > 2.5)}` is 5 V when `$V` is above 2.5 V and 0 otherwise. A comparison is an instant jump, so see section 7c before using one with `@time_step: auto`.
+  - **Checked while loading:** an unknown name, a function with the wrong number of values, or a missing bracket stops the program with a message before the run starts.
+  - **Adding functions:** the functions and constants come from the `functions/` folder. Any `.py` file there with a `FUNCTIONS` dict (`name: (function, fewest values, most values or None)`) or a `CONSTANTS` dict (`name: number`) is loaded automatically, so a new function is one line.
 - **Constants work anywhere a value goes:** component values, source specs, settings, `@value`, `@at` and so on.
 - **Signals** can only be used where a changing value makes sense:
   - **Component values** (section 6b): `Rtop, in, out, {100 + 1k * $Vo}`.

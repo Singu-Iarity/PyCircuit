@@ -1,5 +1,5 @@
 from ai_generated.units import parse_value
-from variables import compile_expression
+from expression import compile_expression
 
 def split_fields(line):
     fields = [""]

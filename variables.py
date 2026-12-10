@@ -1,15 +1,8 @@
-import math
 import re
-from ai_generated.units import parse_value
+from expression import compile_expression, run_expression
 from measurements import BY_NAME as MEASUREMENTS
 
-# Names an expression is allowed to use, besides numbers and variables.
-FUNCTIONS = {"pi": math.pi, "e": math.e, "sqrt": math.sqrt, "exp": math.exp,
-             "log": math.log, "log10": math.log10, "sin": math.sin, "cos": math.cos,
-             "tan": math.tan, "abs": abs, "min": min, "max": max}
-
 VARIABLE = re.compile(r"\$([A-Za-z_]\w*)")          # $ then a name: $R, $f_c, $R2
-NUMBER = re.compile(r"(?<![\w.])\d+\.?\d*(?:[eE][+-]?\d+)?[A-Za-z]*")   # 10, 4.7k, 1e-6, 1meg, 10us
 BRACES = re.compile(r"\{([^{}]*)\}")                 # {anything without braces inside}
 
 
@@ -22,24 +15,6 @@ def replace_variables(text, variables, signals, i):
             return match.group(0)
         raise ValueError(f"Line {i + 1}: ${name} is used before it is defined")
     return VARIABLE.sub(swap, text)
-
-
-def compile_expression(text, i):
-    try:
-        python_text = NUMBER.sub(lambda m: repr(parse_value(m.group(0))), text)
-        python_text = VARIABLE.sub(lambda m: "_" + m.group(1), python_text)
-        python_text = python_text.replace("^", "**")
-        return compile(python_text, "<expression>", "eval")
-    except Exception as error:
-        raise ValueError(f"Line {i + 1}: can't read '{text}' ({error})")
-
-
-def run_expression(code, signal_now):
-    names = dict(FUNCTIONS)
-    for name in signal_now:
-        names["_" + name] = signal_now[name]
-    return float(eval(code, {"__builtins__": {}}, names))
-
 
 def evaluate(text, i):
     code = compile_expression(text, i)

@@ -6,7 +6,7 @@ import numpy
 import math
 from fractions import Fraction
 from measurements import BY_NAME as MEASUREMENTS
-from variables import run_expression
+from expression import run_expression
 
 def build_index(components):
     result = {}
@@ -212,11 +212,11 @@ def repeat_period(components, signals):
     # how often the circuit's drive repeats: None if nothing repeats (only DC sources), otherwise
     # the shortest time after which every SIN is back where it started. A drive that never repeats is an error.
     for name in signals:
-        if "code" in signals[name] and "_t" in signals[name]["code"].co_names:
+        if "code" in signals[name] and "t" in signals[name]["code"]["signals"]:
             raise ValueError(f"@sim_time: auto can't be used with $t (${name} uses it); set @sim_time yourself")
     frequencies = []
     for comp in components:
-        if "expr" in comp and "_t" in comp["expr"].co_names:
+        if "expr" in comp and "t" in comp["expr"]["signals"]:
             raise ValueError(f"@sim_time: auto can't be used with $t ({comp['name']} uses it); set @sim_time yourself")
         if "arg_exprs" in comp:
             raise ValueError(f"@sim_time: auto can't be used with signals inside {comp['name']}'s source; set @sim_time yourself")
