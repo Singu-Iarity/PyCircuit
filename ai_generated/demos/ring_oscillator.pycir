@@ -1,0 +1,59 @@
+* CMOS RING OSCILLATOR (A VOLTAGE-CONTROLLED CLOCK)
+* Five inverters in a loop can never agree: each one flips the next, and after going round the ring
+* the signal comes back upside down, so it keeps flipping forever. How fast depends on how quickly
+* each inverter can charge the next one's capacitance, which depends on the supply voltage. Here the
+* supply ramps from 2 V up to 5 V, so the clock speeds up as it runs. Chips use rings like this as
+* clocks and as built-in thermometers and speed sensors.
+*
+* Features: subcircuits inside subcircuits (INV inside STAGE inside RING5), a supply ramp made with
+* PULSE, frequency measurement, signal math, an X-Y graph, auto time steps.
+$Cload = 100p
+$Vdd = voltage, vdd
+$Vout = voltage, out
+* the clock as a fraction of the supply: its middle stays at 0.5 while the supply ramps, so the
+* frequency measurement (which counts crossings of the middle level) sees every cycle
+$clk = {$Vout / max($Vdd, 1m)}
+#subcircuit INV, in, out, vdd
+Mp, out, in, vdd, PMOS(-0.8 2m 0.02)
+Mn, out, in, 0, NMOS(0.8 2m 0.02)
+* one inverter driving the wiring and the next inverter's gates
+#subcircuit STAGE, in, out, vdd
+X1, in, out, vdd, INV
+Cw, out, 0, $Cload
+* five stages in a loop; the first has a little more capacitance, which tips the ring off balance
+* so it starts by itself (FORMAT 7d)
+#subcircuit RING5, vdd, tap
+X1, tap, n1, vdd, STAGE
+X2, n1, n2, vdd, STAGE
+X3, n2, n3, vdd, STAGE
+X4, n3, n4, vdd, STAGE
+X5, n4, tap, vdd, STAGE
+Ckick, n1, 0, 10p
+#circuit
+* the supply: 2 V for the first microsecond, then ramps up to 5 V over 8 us
+Vdd, vdd, 0, PULSE(2 5 1u 8u 1n 1)
+Xring, vdd, clk, RING5
+* a buffer stage between the ring and the outside world
+Xbuf, clk, out, vdd, INV
+Rload, out, 0, 100k
+#sim
+@time_step: auto
+@accuracy: 1e-4
+@max_step: 20n
+@sim_time: 10u
+@output_type: plot
+@plot: Clock output, and the supply ramping up
+@ylabel: V
+@output: voltage, out
+@color: tab:blue
+@output: voltage, vdd
+@color: tab:red
+@plot: Clock frequency
+@output: frequency, $clk
+@color: tab:green
+* two ring nodes against each other: each lap of the loop is one clock cycle, and the loops grow
+* with the supply
+@plot: Ring node 1 against ring node 3
+@x_axis: voltage, Xring.n1
+@y_axis: voltage, Xring.n3
+@color: tab:purple

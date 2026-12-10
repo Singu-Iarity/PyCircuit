@@ -1,0 +1,58 @@
+* TESLA COIL
+* A 10 kV supply charges the primary capacitor through a resistor. At 100 us the spark gap fires,
+* and the primary capacitor rings with the primary coil at about 225 kHz. The secondary coil and its
+* top-load capacitance are tuned to the same frequency and only loosely coupled (k = 0.15), so the
+* energy sloshes back and forth between the two tanks in slow beats, and each time it arrives in the
+* secondary (which has far more turns), the top load swings to hundreds of kilovolts.
+*
+* Features: coupled inductors (K), a component value that follows time ($t) to fire the spark gap,
+* constants worked out from other constants, signal math (the energy in each tank), auto time steps.
+$Vsupply = 10k
+$C1 = 10n
+$L1 = 50u
+$L2 = 20m
+* the secondary is tuned to the primary: L1 * C1 = L2 * C2
+$C2 = $C1 * $L1 / $L2
+$f0 = 1 / (2 * pi * sqrt($L1 * $C1))
+$k = 0.15
+$fire = 100u
+* coupled tanks hand their energy across in 1 / (2 k f0): that's when the gap quenches (goes out)
+$quench = $fire + 1 / (2 * $k * $f0)
+* the gap is open (1 Gohm) until $fire, conducts (0.1 ohm) until $quench, then opens again;
+* each change takes half a microsecond
+$Vp = voltage, p
+$Vtop = voltage, top
+$I1 = current, L1
+$I2 = current, L2
+$E1 = {(0.5 * $C1 * $Vp ^ 2 + 0.5 * $L1 * $I1 ^ 2) * 1000}
+$E2 = {(0.5 * $C2 * $Vtop ^ 2 + 0.5 * $L2 * $I2 ^ 2) * 1000}
+$Vtop_kV = {$Vtop / 1000}
+#circuit
+Vhv, hv, 0, DC $Vsupply
+Rcharge, hv, p, 2k
+C1, p, 0, $C1
+Rgap, p, q, {0.1 + 1G * max(0, min(1, ($fire - $t) / 0.5u)) + 1G * max(0, min(1, ($t - $quench) / 0.5u))}
+L1, q, 0, $L1
+L2, sec, 0, $L2
+K1, L1, L2, $k
+Rwire, sec, top, 10
+Ctop, top, 0, $C2
+#sim
+@time_step: auto
+@accuracy: 1e-5
+@max_step: 50n
+@sim_time: 300u
+@output_type: plot
+@plot: Top load voltage
+@ylabel: kV
+@output: $Vtop_kV
+@color: tab:purple
+@plot: Primary capacitor voltage
+@output: voltage, p
+@color: tab:orange
+@plot: Energy sloshing between the tanks
+@ylabel: mJ
+@output: $E1
+@color: tab:orange
+@output: $E2
+@color: tab:purple

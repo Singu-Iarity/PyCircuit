@@ -1,0 +1,80 @@
+* REGULATED BOOST CONVERTER: 5 V IN, 12 V OUT
+* A switch-mode power supply that makes a HIGHER voltage than its input, like the ones that run LED
+* strips, laptop backlights and USB-powered gadgets. 50,000 times a second the transistor connects
+* the inductor across the 5 V input, storing energy in its magnetic field. When it lets go, the
+* inductor keeps its current flowing and pushes it through the diode into the output, on top of the
+* 5 V. The longer the transistor stays on each cycle (the duty), the higher the output.
+*
+* A feedback controller sets the duty: it compares the output with a reference and adds the error up
+* on a capacitor. The reference ramps up to 12 V over the first 1.5 ms (a "soft start", so there's
+* no surge at turn-on). At 2.2 ms a second load switches on and doubles the current: the
+* output dips, and the controller raises the duty to pull it back to 12 V.
+*
+* The inductor is small enough that its current drops to zero every cycle ("discontinuous mode").
+* That makes the converter much easier to control, and the duty it needs has a formula:
+* D = sqrt(2 L (M - 1) M / (R T)), with M = 12 / 5, T the switching period and R the load:
+* 37% with one load and 53% with both, which is where the controller settles.
+*
+* Features: a PULSE whose width follows a signal, a current source whose value follows signals (the
+* controller), $t in an expression (the soft start), min/max, MOSFETs, a diode, auto time steps.
+* Takes about 35 s: every switching edge is followed in detail, 50 of them per millisecond.
+$Vin = 5
+$Vset = 12
+$fsw = 50k
+$Vout = voltage, out
+* the reference: follows the input while it switches on (a boost converter can't go below its
+* input), then rises to 12 V between 0.5 ms and 1.5 ms
+$Vi = voltage, in
+$Vref = {min($Vset, $Vi + ($Vset - $Vin) * max(0, ($t - 0.5m) / 1m))}
+$err = {$Vref - $Vout}
+* the duty comes from the controller's (filtered) output voltage, kept between 2% and 85%
+$Vc = voltage, duty_f
+$Vcz = voltage, cz
+$duty = {min(0.85, max(0.02, $Vc))}
+$duty_pct = {100 * $duty}
+#circuit
+* the input supply, switched on over half a millisecond
+Vin, in, 0, PULSE(0 $Vin 0 500u 1n 1)
+L1, in, sw, 20u
+Msw, sw, gate, 0, NMOS(2 2 0.01)
+Vgate, gate, 0, PULSE(0 10 0 100n 100n {$duty / $fsw} {1 / $fsw})
+* a snubber: when the inductor's current reaches zero, both the diode and the transistor are off and
+* nothing else holds the switch node. Real converters add an RC here to calm it; so does this one
+Csn, sw, sn, 2n
+Rsn, sn, 0, 50
+D1, sw, out, DIODE(1u 1.2)
+Cout, out, 0, 47u
+Rload1, out, 0, 48
+* the second load, switched on at 2.2 ms
+Rload2, out, sw2, 48
+Mload, sw2, lg, 0, NMOS(2 2)
+Vload, lg, 0, PULSE(0 10 2.2m 1u 1u 1)
+* the controller: pushes a current proportional to the error into a resistor and capacitor in
+* series. The capacitor adds the error up over time (so the output ends up at exactly 12 V); the
+* resistor reacts to it right away (which keeps the loop from overshooting). While the output is
+* above the reference at start-up, the capacitor stops adding once it reaches 0 V ("anti-windup"),
+* or it would wander far negative and take ages to come back.
+Ictrl, 0, ctrl, {600u * (max(0, $err) + min(0, $err) * min(1, max(0, $Vcz / 0.05)))}
+Rzero, ctrl, cz, 1k
+Cint, cz, 0, 470n
+* a filter that keeps the switching ripple out of the duty, so the pulse width changes smoothly
+Rf, ctrl, duty_f, 1k
+Cf, duty_f, 0, 47n
+#sim
+@time_step: auto
+@accuracy: 1e-3
+@sim_time: 3m
+@output_type: plot
+@plot: Output voltage and its reference
+@ylabel: V
+@output: $Vref
+@color: 0.6
+@output: voltage, out
+@color: tab:red
+@plot: Inductor current (filling and emptying every cycle)
+@output: current, L1
+@color: tab:blue
+@plot: Duty set by the controller
+@ylabel: %
+@output: $duty_pct
+@color: tab:green

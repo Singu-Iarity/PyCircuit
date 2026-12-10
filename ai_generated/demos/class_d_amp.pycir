@@ -1,0 +1,60 @@
+* CLASS-D AUDIO AMPLIFIER
+* The way most modern amplifiers (phones, soundbars, car stereos) drive a speaker. The music is
+* compared with a fast triangle wave: wherever the music is higher, the output switches to +12 V,
+* otherwise to -12 V. That turns the music into pulses whose width follows it (PWM). The transistors
+* are only ever fully on or fully off, so they waste almost no power. An LC filter then smooths the
+* pulses back into music for the 8 ohm speaker, 12 times bigger than the input.
+*
+* Features: a triangle wave made with PULSE, a comparator built from an expression (min, max), a
+* source whose value follows signals, a CMOS half-bridge (NMOS + PMOS), signal math.
+* Takes about 15 s: every switching edge is followed in detail, 100 of them per millisecond.
+$Vsupply = 12
+$fpwm = 50k
+* the music: a 1 kHz note with some of its 3rd harmonic
+$Vin = voltage, audio
+$Vtri = voltage, tri
+* the comparator: switches over about 50 mV, steep but never an instant jump (FORMAT 7c)
+$cmp = {min(1, max(0, 0.5 + 20 * ($Vtri - $Vin)))}
+$Vout = voltage, spk
+$Vexpected = {$Vin * $Vsupply}
+#circuit
+Vnote, n1, 0, SIN(0 0.6 1k)
+Vharm, audio, n1, SIN(0 0.2 3k)
+* the triangle: rises from -1 to 1 V in half a period, falls back in the other half
+Vtri, tri, 0, PULSE(-1 1 0 {0.5 / $fpwm} {0.5 / $fpwm} 0 {1 / $fpwm})
+* the gate driver: -12 V or +12 V, from the comparator
+Vgate, g, 0, {$Vsupply * (2 * $cmp - 1)}
+* the half-bridge, like a big CMOS inverter: a high gate turns the NMOS on (output to -12 V),
+* a low gate turns the PMOS on (output to +12 V). lambda (0.01) pins the output while both are
+* half on during a switch, so the two transistors don't leave it undecided (FORMAT 4c)
+Vpos, vp, 0, DC $Vsupply
+Vneg, 0, vn, DC $Vsupply
+Mhigh, sw, g, vp, PMOS(-2 5 0.01)
+Mlow, sw, g, vn, NMOS(2 5 0.01)
+* output filter: cuts off at about 10 kHz, far below the 50 kHz switching
+Lf, sw, spk, 100u
+Cf, spk, 0, 2.2u
+Rspeaker, spk, 0, 8
+#sim
+@time_step: auto
+@accuracy: 1e-3
+@sim_time: 2m
+@output_type: plot
+@plot: The music and the triangle it's compared with
+@ylabel: V
+@output: voltage, tri
+@color: 0.75
+@output: voltage, audio
+@color: tab:blue
+@plot: Switching output (pulses) and the filtered speaker voltage
+@ylabel: V
+@output: voltage, sw
+@color: 0.75
+@output: voltage, spk
+@color: tab:green
+@plot: Speaker voltage vs 12 x the music
+@ylabel: V
+@output: $Vexpected
+@color: tab:blue
+@output: voltage, spk
+@color: tab:green

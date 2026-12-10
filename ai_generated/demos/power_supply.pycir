@@ -1,0 +1,74 @@
+* 5 V BENCH POWER SUPPLY, FROM THE WALL SOCKET
+* 120 V, 60 Hz mains -> center-tapped step-down transformer -> two-diode full-wave rectifier
+* -> 2200 uF filter capacitor (the "raw" supply, with ripple) -> zener + transistor regulator -> 5 V.
+* At 60 ms a MOSFET switches on a second load, doubling the current. The raw supply sags and its
+* ripple doubles; the regulated output barely notices.
+*
+* Features: a three-winding transformer (three K lines), diodes and a zener, a BJT, a MOSFET switched
+* by a PULSE, signal math (the transistor's heat), constants worked out from other constants.
+$Vmains = 120
+$Lpri = 2
+* turns ratio of each secondary half to the primary: about 9 V from 120 V
+$n = 0.075
+$Lhalf = $Lpri * $n ^ 2
+$Vraw = voltage, raw
+$Vout = voltage, out
+$Ipass = current, Q1
+$Pheat = {$Ipass * ($Vraw - $Vout)}
+#circuit
+* the wall socket, with a little wiring resistance
+Vmains, line, 0, SIN(0 {$Vmains * sqrt(2)} 60)
+Rpri, line, p, 2
+* the transformer: one primary, two secondary halves joined at the center tap (ct)
+L1, p, 0, $Lpri
+L2, s1, ct, $Lhalf
+L3, ct, s2, $Lhalf
+K12, L1, L2, 0.995
+K13, L1, L3, 0.995
+K23, L2, L3, 0.995
+Rct, ct, 0, 0.01
+* full-wave rectifier: whichever end of the secondary is higher feeds the capacitor
+Rs1, s1, a1, 0.2
+Rs2, s2, a2, 0.2
+D1, a1, raw, DIODE(10n 1.8)
+D2, a2, raw, DIODE(10n 1.8)
+Cfilter, raw, 0, 2200u
+* regulator: the zener holds the base at about 5.7 V, the transistor's emitter follows 0.7 V below
+Rbias, raw, base, 470
+DZ1, 0, base, ZENER(5.6)
+Cref, base, 0, 10u
+Q1, raw, base, out, NPN(100)
+Cout, out, 0, 100u
+* the loads: 20 ohm always, plus another 20 ohm switched on at 60 ms
+Rload1, out, 0, 20
+Rload2, out, sw, 20
+M1, sw, gate, 0, NMOS(2 1)
+Vgate, gate, 0, PULSE(0 10 60m 10u 10u 1)
+#sim
+@time_step: auto
+@accuracy: 1e-4
+@max_step: 100u
+@sim_time: 120m
+@output_type: plot
+@plot: Transformer secondary and the rectified supply
+@ylabel: V
+@output: voltage, s1, ct
+@color: 0.7
+@output: voltage, raw
+@color: tab:red
+@output: voltage, out
+@color: tab:green
+@plot: Regulated output
+@output: voltage, out
+@color: tab:green
+@ylim: 4.5, 5.2
+@plot: Diode currents (charging pulses)
+@ylabel: A
+@output: current, D1
+@color: tab:blue
+@output: current, D2
+@color: tab:orange
+@plot: Heat in the pass transistor
+@ylabel: W
+@output: $Pheat
+@color: tab:red
