@@ -1,0 +1,87 @@
+* SUPERHETERODYNE AM RADIO RECEIVER
+* Two AM stations are on the air at once, and the antenna picks up both:
+*   station A: 50 kHz carrier, playing a 500 Hz tone
+*   station B: 70 kHz carrier, playing a 1.2 kHz tone
+* (Real AM radio is 530-1700 kHz; everything here is scaled down 10-20x so it runs quickly.)
+*
+* How it picks one: a local oscillator (LO) is set 15 kHz above the wanted station, and the mixer
+* multiplies the antenna signal by it. Multiplying two waves makes their sum and difference
+* frequencies, so the wanted station lands at exactly 15 kHz, the "intermediate frequency" (IF),
+* whatever station it is. The IF transformer is two tuned circuits coupled together (a real radio
+* has a little metal can for this), and it only lets through what's near 15 kHz, so the other
+* station is shut out. A germanium diode and a capacitor then follow the IF signal's outline (its
+* envelope), which is the station's audio.
+*
+* Turning the dial just moves the LO. For the first 6 ms the radio is tuned to station A; from 6 ms
+* to 8 ms the dial turns, and from then on it plays station B. Watch the audio change from 500 Hz to
+* 1.2 kHz, and the frequency measurement follow it.
+*
+* Features: coupled inductors (the IF transformer), a mixer made from a source that follows signals,
+* a glide in frequency written with $t (min, max, ^), a diode detector, frequency measurement.
+* Takes about 12 s: the LO and stations are followed wave by wave, about 1000 waves in all.
+$fif = 15k
+* the LO for each station, and when the dial turns
+$fA = 50k
+$fB = 70k
+$loA = $fA + $fif
+$loB = $fB + $fif
+$t1 = 6m
+$T = 2m
+$t2 = $t1 + $T
+* the two stations: a carrier whose size follows the audio (that's what AM means)
+$stA = {1.0 * (1 + 0.5 * sin(2 * pi * 500 * $t)) * sin(2 * pi * $fA * $t)}
+$stB = {0.8 * (1 + 0.5 * sin(2 * pi * 1.2k * $t)) * sin(2 * pi * $fB * $t)}
+* the LO glides from loA to loB between t1 and t2. Its angle is the running total of its frequency:
+* u is how far the dial has turned (0 to T), and cycles counts the waves so far
+$u = {min(max($t - $t1, 0), $T)}
+$cycles = {$loA * $t + ($loB - $loA) * ($u ^ 2 / (2 * $T) + max($t - $t2, 0))}
+$lo = {sin(2 * pi * $cycles)}
+$dial_kHz = {($loA + ($loB - $loA) * $u / $T - $fif) / 1000}
+$Vant = voltage, ant
+#circuit
+* the antenna, with its 50 ohm resistance
+Vair, air, 0, {$stA + $stB}
+Rant, air, ant, 50
+Rgnd, ant, 0, 10k
+* the mixer: antenna times LO, with some gain, through its output resistance
+Vmix, mix, 0, {4 * $Vant * $lo}
+Rmix, mix, p, 660
+* the IF transformer: two circuits tuned to 15 kHz (1 mH and 112.6 nF), coupled by k = 0.14
+Lp, p, 0, 1m
+Cp, p, 0, {1 / ((2 * pi * $fif) ^ 2 * 1m)}
+Ls, s, 0, 1m
+Cs, s, 0, {1 / ((2 * pi * $fif) ^ 2 * 1m)}
+Rs, s, 0, 660
+K1, Lp, Ls, 0.14
+* the detector: a germanium diode (turns on at a low voltage) charging a capacitor, which follows
+* the peaks of the 15 kHz wave but not the wave itself
+Ddet, s, det, DIODE(1u 1.1)
+Cdet, det, 0, 22n
+Rdet, det, 0, 10k
+* a low-pass filter smooths away what's left of the 15 kHz (it cuts off at about 3.4 kHz)
+Rlp, det, lp, 4.7k
+Clp, lp, 0, 10n
+* the audio output: a capacitor blocks the detector's steady level, leaving just the sound
+Cout, lp, audio, 100n
+Rphones, audio, 0, 10k
+#sim
+@time_step: auto
+@accuracy: 1e-3
+@sim_time: 14m
+@output_type: plot
+@plot: The antenna: both stations at once
+@output: voltage, ant
+@color: 0.5
+@plot: The dial: which station is tuned in
+@ylabel: kHz
+@output: $dial_kHz
+@color: tab:red
+@plot: The IF signal (15 kHz), after the IF transformer
+@output: voltage, s
+@color: tab:purple
+@plot: Audio out
+@output: voltage, audio
+@color: tab:blue
+@plot: Audio frequency
+@output: frequency, voltage, audio
+@color: tab:green

@@ -602,7 +602,7 @@ Unknown `@` settings are stored and ignored, not reported.
 ## 9a. Running a circuit
 
 - **From the command line:** `python main.py tests/RC_test.pycir` runs that file straight away, without asking for a path. `python main.py test` runs the test runner.
-- **Progress:** a run that takes longer than a second shows how far it has got, on one line that updates in place (`simulating...  42.0%  (t = 1.26 ms)`, or just the time with `@sim_time: auto`). The line is cleared when the run ends.
+- **Progress:** a run that takes longer than a second shows how far it has got, on one line that updates in place: `simulating [#############-----------------]  44.8%  (t = 897 us)`. With `@sim_time: auto` there's no end to measure against, so it shows just the time. The line is cleared when the run ends.
 
 ### Typing a circuit in by hand
 
