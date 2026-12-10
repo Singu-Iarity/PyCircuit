@@ -12,30 +12,38 @@ POSITIVE = True
 
 def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     if "group" in comp:
-        stamp_coupled(A, b, comp, node_index, dt)
+        stamp_coupled(A, b, comp, node_index, x, t, dt, sim_time)
         return
+    stamp_rhs(b, comp, node_index, x, t, dt, sim_time)
     g = dt / (2 * comp["value"])
-    i_eq = (comp["phi_prev"] + dt / 2 * comp["v_prev"]) / comp["value"]
-    node_1 = comp["nodes"][0]
-    node_2 = comp["nodes"][1]
-    ia = node_index.get(node_1)
-    ib = node_index.get(node_2)
+    ia = node_index.get(comp["nodes"][0])
+    ib = node_index.get(comp["nodes"][1])
     if ia is not None:
-        b[ia] -= i_eq
         A[ia][ia] += g
     if ib is not None:
-        b[ib] += i_eq
         A[ib][ib] += g
     if ia is not None and ib is not None:
         A[ia][ib] -= g
         A[ib][ia] -= g
 
-def stamp_coupled(A, b, comp, node_index, dt):
-    # i = i_prev + dt/2 * (rate_prev + sum of gamma * v): a fixed part, plus gamma * dt/2 for each
-    # coupled inductor's voltage, so this inductor's row reaches every other winding's nodes
+def stamp_rhs(b, comp, node_index, x, t, dt, sim_time):
+    if "group" in comp:
+        i_eq = comp["i_prev"] + dt / 2 * comp["rate_prev"]
+    else:
+        i_eq = (comp["phi_prev"] + dt / 2 * comp["v_prev"]) / comp["value"]
     ia = node_index.get(comp["nodes"][0])
     ib = node_index.get(comp["nodes"][1])
-    i_eq = comp["i_prev"] + dt / 2 * comp["rate_prev"]
+    if ia is not None:
+        b[ia] -= i_eq
+    if ib is not None:
+        b[ib] += i_eq
+
+def stamp_coupled(A, b, comp, node_index, x, t, dt, sim_time):
+    # i = i_prev + dt/2 * (rate_prev + sum of gamma * v): a fixed part, plus gamma * dt/2 for each
+    # coupled inductor's voltage, so this inductor's row reaches every other winding's nodes
+    stamp_rhs(b, comp, node_index, x, t, dt, sim_time)
+    ia = node_index.get(comp["nodes"][0])
+    ib = node_index.get(comp["nodes"][1])
     for other, gamma in zip(comp["group"], comp["gamma"]):
         g = gamma * dt / 2
         ja = node_index.get(other["nodes"][0])
@@ -47,10 +55,6 @@ def stamp_coupled(A, b, comp, node_index, dt):
                 A[row][ja] += sign * g
             if jb is not None:
                 A[row][jb] -= sign * g
-    if ia is not None:
-        b[ia] -= i_eq
-    if ib is not None:
-        b[ib] += i_eq
 
 def rate(comp, x, node_index):
     # how fast a coupled inductor's current is changing: gamma times every coupled inductor's voltage

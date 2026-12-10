@@ -18,6 +18,9 @@ def stamp(A, b, comp, node_index, x, t, dt, sim_time):
         A[ia][ib] -= g
         A[ib][ia] -= g
 
+def stamp_rhs(b, comp, node_index, x, t, dt, sim_time):
+    pass                    # only adds to the matrix
+
 def current(comp, x, node_index, dt):
     return across(comp, x, node_index) / comp["value"]
 

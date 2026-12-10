@@ -3,6 +3,7 @@ from components._shared import voltage
 from sources import BY_NAME as SOURCES
 from output import format_value
 import numpy
+from scipy.linalg.lapack import dgetrf, dgetrs
 import math
 from fractions import Fraction
 from measurements import BY_NAME as MEASUREMENTS
@@ -84,6 +85,28 @@ def update_values(components, signal_now, t):
 def solve(A, b):
     return [float(v) for v in numpy.linalg.solve(A, b)]
 
+# For a linear circuit (no diodes or transistors, no $ values), the matrix only changes when the step size
+# does, so it is built and factorised once and reused: each step then only rebuilds b. The factorisation
+# is the slow part (it grows with N^3), and reusing it gives exactly the same answers. getrf (factorise)
+# and getrs (solve with a factorisation) are the two LAPACK routines numpy.linalg.solve runs inside.
+reuse = {"usable": False, "dt": None, "lu": None, "pivots": None}
+
+def solve_linear(components, node_index, N, dt, t, sim_time):
+    if dt != reuse["dt"]:
+        A, b = build_matrix(components, node_index, N, dt, t, sim_time)
+        lu, pivots, info = dgetrf(A)
+        if info > 0:
+            raise numpy.linalg.LinAlgError("Singular matrix")      # the same test, and error, as numpy.linalg.solve
+        reuse["lu"] = lu
+        reuse["pivots"] = pivots
+        reuse["dt"] = dt
+    else:
+        b = [0] * N
+        for comp in components:
+            BY_TYPE[comp["type"]].stamp_rhs(b, comp, node_index, None, t, dt, sim_time)
+    x, info = dgetrs(reuse["lu"], reuse["pivots"], b)
+    return [float(v) for v in x]
+
 class NoConvergence(Exception):
     pass
 
@@ -147,7 +170,9 @@ def newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, s
     raise NoConvergence(f"the feedback didn't settle within {MAX_ITERATIONS} passes")
 
 def solve_step(components, signals, controls, node_index, N, x_guess, dt, t, sim_time):
-    if controls is None:        # no $ component values: one plain solve, exactly as before
+    if controls is None and reuse["usable"]:
+        return solve_linear(components, node_index, N, dt, t, sim_time)
+    if controls is None:        # no $ component values: one plain solve
         A, b = build_matrix(components, node_index, N, dt, t, sim_time)
         return solve(A, b)
     return newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, sim_time)
@@ -192,6 +217,8 @@ def error_ratio(x, x_guess, history, t_new, scale, accuracy):
 
 def find_runaway(x, signal_now, components, node_index, limit):
     # returns a message if anything is nan, infinite, or bigger than limit, otherwise None
+    if numpy.all(numpy.abs(x) <= limit) and all(abs(v) <= limit for v in signal_now.values()):
+        return None             # the usual case, checked quickly (nan fails <=, so it is caught too)
     names = {}
     for node in node_index:
         names[node_index[node]] = f"V({node})"
@@ -418,6 +445,8 @@ def run_sim(components, settings):
     N = index_sources(components, node_index)
     for comp in components:
         BY_TYPE[comp["type"]].start(comp)
+    reuse["dt"] = None          # a new run starts with no matrix to reuse
+    reuse["usable"] = all(BY_TYPE[comp["type"]].stamp_rhs is not None for comp in components)
     signals = settings["signals"]
     signal_now = {}
     for name in signals:

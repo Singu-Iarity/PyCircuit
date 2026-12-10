@@ -10,19 +10,20 @@ def source_value(comp, t, dt, sim_time):
     return BY_NAME[comp["source"]].value(comp, t, dt, sim_time)
 
 def stamp(A, b, comp, node_index, x, t, dt, sim_time):
+    stamp_rhs(b, comp, node_index, x, t, dt, sim_time)
     k = comp["index"]
-    comp["v_now"] = source_value(comp, t, dt, sim_time)
-    b[k] = comp["v_now"]
-    node_1 = comp["nodes"][0]
-    node_2 = comp["nodes"][1]
-    ia = node_index.get(node_1)
-    ib = node_index.get(node_2)
+    ia = node_index.get(comp["nodes"][0])
+    ib = node_index.get(comp["nodes"][1])
     if ia is not None:
         A[ia][k] += 1
         A[k][ia] += 1
     if ib is not None:
         A[ib][k] -= 1
         A[k][ib] -= 1
+
+def stamp_rhs(b, comp, node_index, x, t, dt, sim_time):
+    comp["v_now"] = source_value(comp, t, dt, sim_time)
+    b[comp["index"]] = comp["v_now"]
 
 def current(comp, x, node_index, dt):
     return -x[comp["index"]]

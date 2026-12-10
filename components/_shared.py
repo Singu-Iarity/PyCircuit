@@ -30,4 +30,6 @@ DEFAULTS = {
     "start_step": nothing,          # start_step(comp, x, node_index, h, settling): after each tiny start-up step
     "accept": nothing,              # accept(comp, x, node_index, dt): after each accepted step
     "depends_on": node_rows,        # depends_on(comp, node_index): the unknowns its current depends on
+    "stamp_rhs": None,              # stamp_rhs(b, comp, node_index, x, t, dt, sim_time): only its part of b, for
+                                    # reusing the matrix; None means "not written", so the matrix is rebuilt every step
 }

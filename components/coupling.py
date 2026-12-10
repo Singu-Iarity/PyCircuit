@@ -21,6 +21,9 @@ def parse(name, spec, i):
 def stamp(A, b, comp, node_index, x, t, dt, sim_time):
     pass
 
+def stamp_rhs(b, comp, node_index, x, t, dt, sim_time):
+    pass                    # only adds to the matrix
+
 def current(comp, x, node_index, dt):
     return 0.0
 
