@@ -75,7 +75,7 @@ def update_values(components, signal_now, t):
             if BY_TYPE[comp["type"]].POSITIVE and not value > 0:
                 raise ValueError(f"at {format_value(t, 's')}, {comp['name']}'s value became {value:g}, but it has to stay above 0")
             comp["value"] = value
-        if "arg_exprs" in comp:
+        if "arg_exprs" in comp and SOURCES[comp["source"]].args_due(comp, t):
             for k in comp["arg_exprs"]:
                 try:
                     comp["args"][k] = run_expression(comp["arg_exprs"][k], signal_now)
@@ -142,17 +142,36 @@ def residual(components, signals, node_index, N, x, dt, t, sim_time):
         BY_TYPE[comp["type"]].kcl(F, comp, x, node_index, dt)
     return A, F, signal_now
 
+def follower_kcl(followers, node_index, N, x, dt, t, sim_time):
+    # the leftover currents of only the components whose values follow signals
+    F = numpy.zeros(N)
+    b = [0] * N
+    for comp in followers:
+        model = BY_TYPE[comp["type"]]
+        if model.stamp_rhs is not None:
+            model.stamp_rhs(b, comp, node_index, x, t, dt, sim_time)      # a source works out its value here
+        model.kcl(F, comp, x, node_index, dt)
+    return F
+
 def newton_solve(components, signals, controls, node_index, N, x_guess, dt, t, sim_time):
+    # The matrix A already has every component's own slopes: how its current changes with the voltages
+    # it's connected to. What it misses is the path through the signals: a voltage changes a signal, and
+    # the signal changes a $ value. That part is found by nudging each control voltage and working out
+    # again only the components whose values follow signals, with the voltages themselves kept still.
+    followers = [comp for comp in components if "expr" in comp or "arg_exprs" in comp]
     x = numpy.array(x_guess, dtype=float)
     A, F, signal_now = residual(components, signals, node_index, N, x, dt, t, sim_time)
     for iteration in range(MAX_ITERATIONS):
         J = A.copy()
-        for j in controls:
-            nudge = 1e-7 * (abs(x[j]) + 1e-3)
-            x_nudged = x.copy()
-            x_nudged[j] += nudge
-            F_nudged = residual(components, signals, node_index, N, x_nudged, dt, t, sim_time)[1]
-            J[:, j] = (F_nudged - F) / nudge
+        if len(controls) > 0:
+            F_followers = follower_kcl(followers, node_index, N, x, dt, t, sim_time)
+            for j in controls:
+                nudge = 1e-7 * (abs(x[j]) + 1e-3)
+                x_nudged = x.copy()
+                x_nudged[j] += nudge
+                update_values(followers, compute_signals(signals, components, x_nudged, node_index, t, dt), t)
+                J[:, j] += (follower_kcl(followers, node_index, N, x, dt, t, sim_time) - F_followers) / nudge
+            update_values(followers, signal_now, t)         # put the values back as they were
         dx = numpy.linalg.solve(J, -F)
         full_step = True
         for attempt in range(30):
@@ -371,11 +390,13 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
     try:
         while watch is not None or t < sim_time:
             upcoming = [s for s in stops if s > t]
+            corners = []
             for comp in components:
                 if "source" in comp:
                     corner = SOURCES[comp["source"]].next_corner(comp, t)
                     if corner is not None:
-                        upcoming.append(corner)            
+                        corners.append(corner)
+            upcoming += corners
             if watch is not None and watch["period"] is not None:
                 upcoming.append(next_mark(watch))
             if len(upcoming) > 0:
@@ -393,15 +414,26 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
                 t_new = stop
             else:
                 t_new = t + h_try
+            if len(history) == 3:
+                guess = predict(history, t_new)     # Newton starts from where the last three points are heading
+            else:
+                guess = x
             try:
-                x_new = numpy.array(solve_step(components, signals, controls, node_index, N, x, h_try, t_new, sim_time))
+                try:
+                    x_new = numpy.array(solve_step(components, signals, controls, node_index, N, guess, h_try, t_new, sim_time))
+                except NoConvergence:
+                    if guess is x:
+                        raise
+                    # right after a sudden change the prediction can be a poor place to start, so try
+                    # once more from the last point before making the step shorter
+                    x_new = numpy.array(solve_step(components, signals, controls, node_index, N, x, h_try, t_new, sim_time))
             except (NoConvergence, ValueError, numpy.linalg.LinAlgError) as error:
                 h = h_try / 4
                 if h < shortest:
                     raise SimulationStopped(f"{error}, even with a step of {format_value(h_try, 's')}")
                 continue
             if len(history) == 3:
-                ratio = error_ratio(x_new, predict(history, t_new), history, t_new, numpy.maximum(scale, numpy.abs(x_new)), accuracy)
+                ratio = error_ratio(x_new, guess, history, t_new, numpy.maximum(scale, numpy.abs(x_new)), accuracy)
             else:
                 ratio = 0.0
             if ratio > 1:
@@ -413,6 +445,7 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
             t = t_new
             x = x_new
             history = (history + [(t, x)])[-3:]
+            at_corner = h_try == remaining and len(corners) > 0 and stop == min(corners)
             scale = numpy.maximum(scale, numpy.abs(x))
             signal_now = compute_signals(signals, components, x, node_index, t)
             problem = find_runaway(x, signal_now, components, node_index, limit)
@@ -432,6 +465,11 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
                 if len(times) >= MAX_SETTLE_STEPS:
                     raise SimulationStopped(f"it didn't settle within {MAX_SETTLE_STEPS} steps (it may oscillate by itself), so set @sim_time yourself")
             h = max(h_try * growth, h)
+            if at_corner:
+                # a source bends here, so the points before it would mislead the predictor: start it
+                # again from this point, with a step a tenth of the one that landed here
+                history = [(t, x)]
+                h = h_try / 10
             if longest is not None:
                 h = min(h, longest)
             else:

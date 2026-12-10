@@ -17,7 +17,7 @@
 *
 * Features: a PULSE whose width follows a signal, a current source whose value follows signals (the
 * controller), $t in an expression (the soft start), min/max, MOSFETs, a diode, auto time steps.
-* Takes about 35 s: every switching edge is followed in detail, 50 of them per millisecond.
+* Takes about 8 s: every switching edge is followed in detail, 50 of them per millisecond.
 $Vin = 5
 $Vset = 12
 $fsw = 50k
@@ -27,8 +27,9 @@ $Vout = voltage, out
 $Vi = voltage, in
 $Vref = {min($Vset, $Vi + ($Vset - $Vin) * max(0, ($t - 0.5m) / 1m))}
 $err = {$Vref - $Vout}
-* the duty comes from the controller's (filtered) output voltage, kept between 2% and 85%
-$Vc = voltage, duty_f
+* the duty comes from the controller's output voltage, kept between 2% and 85%. The PULSE reads it at
+* the start of each switching cycle and keeps it for that cycle, like a real PWM chip (FORMAT 5a)
+$Vc = voltage, ctrl
 $Vcz = voltage, cz
 $duty = {min(0.85, max(0.02, $Vc))}
 $duty_pct = {100 * $duty}
@@ -57,9 +58,6 @@ Vload, lg, 0, PULSE(0 10 2.2m 1u 1u 1)
 Ictrl, 0, ctrl, {600u * (max(0, $err) + min(0, $err) * min(1, max(0, $Vcz / 0.05)))}
 Rzero, ctrl, cz, 1k
 Cint, cz, 0, 470n
-* a filter that keeps the switching ripple out of the duty, so the pulse width changes smoothly
-Rf, ctrl, duty_f, 1k
-Cf, duty_f, 0, 47n
 #sim
 @time_step: auto
 @accuracy: 1e-3

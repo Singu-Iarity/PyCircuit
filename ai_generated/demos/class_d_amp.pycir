@@ -7,7 +7,7 @@
 *
 * Features: a triangle wave made with PULSE, a comparator built from an expression (min, max), a
 * source whose value follows signals, a CMOS half-bridge (NMOS + PMOS), signal math.
-* Takes about 15 s: every switching edge is followed in detail, 100 of them per millisecond.
+* Takes about 6 s: every switching edge is followed in detail, 100 of them per millisecond.
 $Vsupply = 12
 $fpwm = 50k
 * the music: a 1 kHz note with some of its 3rd harmonic

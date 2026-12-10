@@ -27,6 +27,9 @@ def nothing(*args):
 def no_corner(comp, t):
     return None
 
+def always(comp, t):
+    return True
+
 def unknown_repeat(comp):
     raise ValueError(f"@sim_time: auto doesn't know when {comp['name']}'s {comp['source']} repeats; set @sim_time yourself")
 
@@ -36,4 +39,5 @@ DEFAULTS = {
     "accept": nothing,              # accept(comp): after each accepted step
     "repeats": unknown_repeat,      # repeats(comp): how often it repeats (a frequency), or None if it never changes
     "next_corner": no_corner,       # next_corner(comp, t): the next time after t where it bends sharply, or None
+    "args_due": always,             # args_due(comp, t): whether its $ signal arguments should be worked out again at t    
 }

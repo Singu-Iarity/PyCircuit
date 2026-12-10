@@ -54,6 +54,22 @@ def next_corner(comp, t):
                 return corner
     return None
 
+def args_due(comp, t):
+    # A PULSE works out its $ signal arguments only at the start of the run and at the start of each
+    # period, like a real PWM chip that sets each cycle's width as the cycle begins. If the width followed
+    # a signal all the time, the corner where the pulse ends would move every step, and the automatic
+    # steps would chase it, each one tinier than the last.
+    v1, v2, delay, rise, fall, width, period = comp["args"]
+    if delay is None or period is None:
+        return True                         # not worked out yet
+    period_now = -1                         # which period we're in (-1: before the first one)
+    if period > 0 and t >= delay:
+        period_now = math.floor((t - delay) / period * (1 + 1e-12))
+    if t > 0 and comp.get("period_now") == period_now:
+        return False
+    comp["period_now"] = period_now
+    return True
+
 def repeats(comp):
     period = comp["args"][6]
     if period == 0:

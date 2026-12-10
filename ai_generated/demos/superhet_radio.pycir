@@ -18,7 +18,7 @@
 *
 * Features: coupled inductors (the IF transformer), a mixer made from a source that follows signals,
 * a glide in frequency written with $t (min, max, ^), a diode detector, frequency measurement.
-* Takes about 12 s: the LO and stations are followed wave by wave, about 1000 waves in all.
+* Takes about 9 s: the LO and stations are followed wave by wave, about 1000 waves in all.
 $fif = 15k
 * the LO for each station, and when the dial turns
 $fA = 50k
