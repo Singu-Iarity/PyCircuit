@@ -341,6 +341,11 @@ def run_auto(components, signals, controls, node_index, N, x, settings, times, v
     try:
         while watch is not None or t < sim_time:
             upcoming = [s for s in stops if s > t]
+            for comp in components:
+                if "source" in comp:
+                    corner = SOURCES[comp["source"]].next_corner(comp, t)
+                    if corner is not None:
+                        upcoming.append(corner)            
             if watch is not None and watch["period"] is not None:
                 upcoming.append(next_mark(watch))
             if len(upcoming) > 0:

@@ -207,9 +207,10 @@ Voltage and current sources take the same specs. For a `V` source the values are
 | `DC <v>` | Constant value | `DC 10` |
 | `<v>` | Same as `DC <v>` | `10` |
 | `SIN(<offset> <amplitude> <freq> [phase_deg])` | Sine wave: `offset + amplitude * sin(2*pi*freq*t + phase)` | `SIN(0 5 1k)` |
+| `PULSE(<V1> <V2> <delay> <rise> <fall> <width> [period])` | Starts at `V1`, waits `delay`, ramps to `V2` over `rise`, stays there for `width`, ramps back over `fall`, and starts again every `period` (section 5a). With no period it pulses once. | `PULSE(0 5 0 1n 1n 0.5m 1m)` |
 | `SWEEP(<min> <max> <f_min> <f_max>)` | Sine wave swinging between `min` and `max` whose frequency moves linearly from `f_min` to `f_max` over `sim_time`: `offset + amplitude * sin(2*pi*(f_min*t + (f_max - f_min)*t^2 / (2*sim_time)))`, where `offset = (max + min)/2` and `amplitude = (max - min)/2` | `SWEEP(0 5 100 10k)` |
 
-Arguments inside `SIN(...)` and `SWEEP(...)` are separated by **spaces**, not commas, so splitting the line on commas doesn't break them apart. SI prefixes work inside the brackets: `SIN(0 5 1k)`.
+Arguments inside `SIN(...)`, `PULSE(...)` and `SWEEP(...)` are separated by **spaces**, not commas, so splitting the line on commas doesn't break them apart. SI prefixes work inside the brackets: `SIN(0 5 1k)`.
 
 - The keyword is case-insensitive: `sin(...)`, `Sweep(...)` and `dc 5` all work.
 - `SIN` takes 3 or 4 arguments. A missing phase is 0.
@@ -218,6 +219,23 @@ Arguments inside `SIN(...)` and `SWEEP(...)` are separated by **spaces**, not co
 - **How the angle is worked out:** the source keeps a running total of its angle, adding `2*pi * (f_prev + f_now)/2 * dt` each step (the average frequency over the step, times the step). For a fixed `SIN` frequency or a `SWEEP` this is exact, so it matches the formulas in the table. It also keeps the wave smooth when the frequency comes from a signal (section 6b).
 - **Arguments can be expressions or signals:** `SIN(0 1 {1k + 1k * $Vc})`, `SIN(0 {0.5 + 0.5 * $Vm} 10k)`. Spaces inside `{ }` don't split the argument.
 - Pick `@time_step` so there are at least 50-100 steps per cycle of the highest frequency, or the wave comes out jagged and too small. For 10 kHz that means `1us` or smaller. Or use `@time_step: auto` (section 7c), which picks the steps itself.
+- **Adding a source type:** each spec lives in its own file in the `sources/` folder (`sin.py`, `pulse.py`, ...), loaded automatically. A file has a `NAME`, `check(args, i)` (checks and completes the bracket values), `value(comp, t, dt, sim_time)`, and optionally `repeats(comp)` (for `@sim_time: auto`) and `next_corner(comp, t)` (for `@time_step: auto`).
+
+## 5a. Pulses (`PULSE`)
+
+```
+V1, clk, 0, PULSE(0 5 0 1n 1n 0.5m 1m)        a 1 kHz, 5 V square wave with 1 ns edges
+V2, in, 0, PULSE(0 1 2m 10u 10u 1m)            one 1 ms pulse starting at 2 ms
+V3, g, 0, PULSE(0 5 0 100n 100n {$d * 10u} 10u) a 100 kHz PWM whose width follows $d
+```
+
+The format is SPICE's: `V1` (the starting level), `V2` (the pulse level), `delay`, `rise`, `fall`, `width` and an optional `period`. One cycle goes: `V1` until `delay`, a straight ramp to `V2` over `rise`, `V2` for `width`, a straight ramp back to `V1` over `fall`, then `V1` until the next period starts.
+
+- **Rise and fall must be greater than 0.** An instant jump can't be followed with `@time_step: auto` (section 7c), and `1n` or even `1p` acts the same as instant anyway.
+- **The period** must be at least `rise + width + fall`. Leave it out for a single pulse. `@sim_time: auto` needs a period.
+- **The duty cycle** of a square wave is about `width / period` (plus half the rise and fall).
+- **With `@time_step: auto`** the steps land exactly on each corner of the pulse (where a ramp starts or ends). So a pulse much shorter than the run is never stepped over, and the edges are followed exactly however short they are: a 1 µs pulse in a 10 ms run, or 1 ps edges in a 1 s run, both work.
+- **Signals** work in any argument, like the PWM above. They're only checked once worked out, so a width that grows past the period, for example, isn't caught.
 
 ## 6. Numbers, prefixes, and units
 
@@ -274,7 +292,7 @@ There are two kinds, and the program tells them apart by what's on the right sid
 - **Signals** can only be used where a changing value makes sense:
   - **Component values** (section 6b): `Rtop, in, out, {100 + 1k * $Vo}`.
   - **`@output`, `@y_axis`, `@x_axis` and `@check`**, written as just the name: `@output: $P`, `@check: $P`, `@output: frequency, $P`. The label is the name (`$P`), with no unit, because the program can't know what unit V × A should have. Use `@ylabel` to add one.
-  - **Inside `SIN(...)` and `SWEEP(...)`**, as any argument: `SIN(0 1 {1k + 1k * $Vc})` (section 6b).
+  - **Inside `SIN(...)`, `PULSE(...)` and `SWEEP(...)`**, as any argument: `SIN(0 1 {1k + 1k * $Vc})` (section 6b).
   - Anywhere else (`@time_step`, `@value`, `@at`) is an error.
 - **`$t` is built in:** it is the time in seconds, a signal that is always defined. `$Vm = sin(2 * pi * 200 * $t)` is a 200 Hz sine with no extra source; `R1, a, b, {1k + 500 * sin(2 * pi * 50 * $t)}` is a resistor that wobbles over time; `@output: $t` gives the time itself. Defining your own `$t` is an error.
 - `$name = frequency, ...` isn't supported yet. Use `@output: frequency, ...` instead.
@@ -420,7 +438,7 @@ With `@time_step: auto`, the program chooses each step's length as it goes: shor
 - **`@max_step`** sets the longest step. Lower it for a smoother plot of something slow; raise it for a long, quiet run.
 - **If Newton fails** on a step, the step is tried again a quarter as long. If steps would have to shrink below a millionth of a billionth of `@sim_time`, the run stops early (section 6b), keeping the results so far.
 - The results file and plots use the real (uneven) times, and frequency outputs work the same way.
-- **An instant jump can't be crossed.** A value that jumps with no time in between, such as `{5 * (sin(2 * pi * 1k * $t) > 0)}` (a square wave made from `$t`), has the same big error however short the step that crosses it, so the steps shrink until the run stops. Give the edge a little time instead (`{5 * min(1, max(0, ($t - 1m) / 10u))}` rises from 0 to 5 V over 10 µs starting at 1 ms), or use a fixed `@time_step`.
+- **An instant jump can't be crossed.** A value that jumps with no time in between, such as `{5 * (sin(2 * pi * 1k * $t) > 0)}` (a square wave made from `$t`), has the same big error however short the step that crosses it, so the steps shrink until the run stops. Give the edge a little time instead (`{5 * min(1, max(0, ($t - 1m) / 10u))}` rises from 0 to 5 V over 10 µs starting at 1 ms), or use a fixed `@time_step`. For square waves and clocks, `PULSE` (section 5a) does this for you.
 
 ## 7d. Automatic run length (`@sim_time: auto`)
 
@@ -745,6 +763,10 @@ A 1 ns RC charge inside a 2 ms run, plus the ringing RLC, both with `@time_step:
 ### Automatic run length (`tests/settle_test.pycir`)
 
 A 1 kHz sine into an RC and a 10 V step into another RC, with `@sim_time: auto`. The run must stop on a whole cycle (so `V(in)` is exactly 0) with both outputs at their settled values.
+
+### Pulses (`tests/pulse_test.pycir`)
+
+Two `PULSE` sources, each driving an RC, with `@time_step: auto`, checked against the exact answers (an RC driven by straight-line pieces has an exact solution). One is a repeating pulse with slow edges; the other is a single 1 µs pulse with 10 ns edges, 3 ms into a 12 ms run. Without landing on the pulse's corners, the steps would grow far longer than that pulse and step straight over it, and its two checks fail.
 
 ### SWEEP with combined and X-Y graphs
 

@@ -24,6 +24,9 @@ def accept_angle(comp):
 def nothing(*args):
     pass
 
+def no_corner(comp, t):
+    return None
+
 def unknown_repeat(comp):
     raise ValueError(f"@sim_time: auto doesn't know when {comp['name']}'s {comp['source']} repeats; set @sim_time yourself")
 
@@ -32,4 +35,5 @@ DEFAULTS = {
     "start_step": nothing,          # start_step(comp): after each tiny start-up step
     "accept": nothing,              # accept(comp): after each accepted step
     "repeats": unknown_repeat,      # repeats(comp): how often it repeats (a frequency), or None if it never changes
+    "next_corner": no_corner,       # next_corner(comp, t): the next time after t where it bends sharply, or None
 }

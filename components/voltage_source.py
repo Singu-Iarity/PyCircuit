@@ -46,7 +46,7 @@ def parse(name, spec, i):
         for part in split_args(inside):
             if "$" in part:
                 arg_exprs[len(args)] = read_expression(part, i)     # worked out again every step
-                args.append(0.0)
+                args.append(None)
             else:
                 args.append(parse_value(part))
         if source not in BY_NAME:

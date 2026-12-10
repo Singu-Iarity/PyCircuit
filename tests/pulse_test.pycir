@@ -1,0 +1,48 @@
+* PULSE sources with automatic steps, checked against the exact answers
+* Each source drives an RC, and an RC driven by straight-line pieces has an exact solution.
+* train: PULSE(0 5 1m 100u 200u 2m 5m) into 1k / 1u (tau = 1 ms), a repeating pulse with slow edges
+* blip:  a single 1 us pulse with 10 ns edges, 3 ms into a 12 ms run, into 100 / 10n (tau = 1 us).
+*        The automatic steps grow far longer than the whole pulse, so without landing on the
+*        pulse's corners they would step straight over it and never see it.
+#circuit
+V1, a, 0, PULSE(0 5 1m 100u 200u 2m 5m)
+R1, a, train, 1k
+C1, train, 0, 1u
+V2, b, 0, PULSE(0 5 3m 10n 10n 1u)
+R2, b, blip, 100
+C2, blip, 0, 10n
+#sim
+@time_step: auto
+@sim_time: 12ms
+@output_type: value
+@output: voltage, train
+@output: voltage, blip
+#expect
+@check: voltage, train
+@at: 1.1ms
+@value: 0.241871
+@tolerance: 0.5m
+@check: voltage, train
+@at: 3.1ms
+@value: 4.356057
+@tolerance: 0.5m
+@check: voltage, train
+@at: 3.3ms
+@value: 4.004515
+@tolerance: 0.5m
+@check: voltage, train
+@at: 7.2ms
+@value: 3.497215
+@tolerance: 0.5m
+@check: voltage, train
+@at: 11.5ms
+@value: 1.974863
+@tolerance: 0.5m
+@check: voltage, blip
+@at: 3.00102ms
+@value: 3.163063
+@tolerance: 0.5m
+@check: voltage, blip
+@at: 3.003ms
+@value: 0.436722
+@tolerance: 0.5m
